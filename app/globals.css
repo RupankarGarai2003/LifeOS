@@ -266,3 +266,23 @@ button{ -webkit-tap-highlight-color:transparent }
   .account-chip span{max-width:calc(100vw - 104px);font-size:10px}
   .account-chip button{font-size:10px;padding:5px 8px}
 }
+
+/* Account badge now lives in the sidebar footer instead of floating over the top bar */
+.sidebar .account-chip{
+  position:static;
+  width:100%;
+  max-width:100%;
+  margin:0 0 10px;
+  padding:9px 10px 9px 12px;
+  border-radius:14px;
+  box-shadow:none;
+  justify-content:space-between;
+  font-size:12px;
+}
+.sidebar .account-chip[hidden]{display:none!important}
+.sidebar .account-chip span{flex:1 1 auto;min-width:0;max-width:none}
+.sidebar .account-chip button{padding:6px 10px;font-size:11px}
+@media(max-width:760px){
+  .sidebar .account-chip{top:auto;right:auto;bottom:auto;max-width:100%;padding:9px 10px 9px 12px;font-size:12px}
+  .sidebar .account-chip span{max-width:none}
+}

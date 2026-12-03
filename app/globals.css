@@ -286,3 +286,268 @@ button{ -webkit-tap-highlight-color:transparent }
   .sidebar .account-chip{top:auto;right:auto;bottom:auto;max-width:100%;padding:9px 10px 9px 12px;font-size:12px}
   .sidebar .account-chip span{max-width:none}
 }
+
+
+
+/* ==========================================
+   LIFEOS — MOBILE SCROLL & TOUCH FIX
+   Android Chrome / Mobile Safari
+   ========================================== */
+
+/* Correct mobile viewport and scrolling */
+html {
+  width: 100%;
+  min-height: 100%;
+  overflow-x: clip;
+  overflow-y: auto;
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+  touch-action: pan-y;
+}
+
+body {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  overflow-x: clip;
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Prevent flex/grid children from blocking page width */
+.app-shell,
+.main,
+.content,
+#page-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+  height: auto;
+  overflow: visible;
+}
+
+.main {
+  min-height: 100vh;
+  min-height: 100dvh;
+  height: auto;
+  overflow: visible;
+}
+
+.content {
+  min-height: 0;
+  height: auto;
+  overflow: visible;
+}
+
+#page-content,
+#page-content > * {
+  min-width: 0;
+}
+
+/* Mobile form controls and dropdowns */
+input,
+select,
+textarea,
+button {
+  max-width: 100%;
+  touch-action: manipulation;
+}
+
+select,
+.select {
+  position: relative;
+  z-index: 2;
+  min-height: 42px;
+  cursor: pointer;
+  -webkit-appearance: auto;
+  appearance: auto;
+  pointer-events: auto;
+  font-size: 16px;
+}
+
+input,
+textarea {
+  font-size: 16px;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Tables: horizontal scrolling stays inside table */
+.table-scroll {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+}
+
+.list-table {
+  min-width: 620px;
+}
+
+/* Board view */
+.board {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+}
+
+/* Modal scrolling */
+.modal-backdrop {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.modal {
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.modal form {
+  min-height: 0;
+}
+
+.form-grid {
+  min-width: 0;
+}
+
+/* Sidebar scrolling */
+.sidebar {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+/* Avoid accidental clipping in panels */
+.panel,
+.stat-card,
+.grid {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Android phone layout */
+@media (max-width: 760px) {
+  html,
+  body {
+    overflow-x: clip;
+    overflow-y: auto;
+  }
+
+  .app-shell {
+    display: block;
+    overflow: visible;
+  }
+
+  .main {
+    width: 100%;
+    max-width: 100%;
+    margin-left: 0;
+    overflow: visible;
+  }
+
+  .content {
+    width: 100%;
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-bottom: max(30px, env(safe-area-inset-bottom));
+    overflow: visible;
+  }
+
+  .sidebar {
+    position: fixed;
+    height: 100vh;
+    height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 90vh;
+    max-height: 90dvh;
+    overflow-y: auto;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  .toolbar > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .toolbar .field,
+  .toolbar .select {
+    flex: 1 1 140px;
+    width: auto;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+/* Small phones */
+@media (max-width: 380px) {
+  .content {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+
+  .panel {
+    padding: 12px;
+  }
+
+  .stats-grid {
+    gap: 7px;
+  }
+}
+
+/* Respect users who prefer reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+

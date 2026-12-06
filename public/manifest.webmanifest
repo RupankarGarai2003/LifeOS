@@ -1,0 +1,8 @@
+{
+  "name": "LIFEOS",
+  "short_name": "LIFEOS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f6fb",
+  "theme_color": "#101827"
+}

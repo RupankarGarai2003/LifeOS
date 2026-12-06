@@ -1,0 +1,85 @@
+"use client";
+
+import { useEffect } from "react";
+
+declare global {
+  interface Window {
+    __LIFEOS_FIREBASE_CONFIG__?: { apiKey: string; authDomain: string; projectId: string; storageBucket: string; messagingSenderId: string; appId: string; measurementId?: string; };
+  }
+}
+
+const firebaseConfig = {
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "",
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? "",
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "",
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ?? "",
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID ?? "",
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID ?? "",
+  measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID ?? "",
+};
+
+export default function Home() {
+  useEffect(() => {
+    window.__LIFEOS_FIREBASE_CONFIG__ = firebaseConfig;
+    const script = document.createElement("script");
+    script.type = "module";
+    script.src = "/lifeos-app.js";
+    script.async = true;
+    script.onerror = () => console.error("Could not load LIFEOS app script.");
+    document.body.appendChild(script);
+    return () => script.remove();
+  }, []);
+
+  return <div dangerouslySetInnerHTML={{ __html: BODY_MARKUP }} />;
+}
+
+const BODY_MARKUP = `
+<div class="auth-screen" id="auth-screen">
+  <div class="auth-card">
+    <div class="auth-brand"><span class="auth-brand-mark">L</span><span>LIFEOS</span></div>
+    <h1 id="auth-title">Welcome back</h1>
+    <p class="auth-sub" id="auth-subtitle">Sign in to securely access your personal command center on any device.</p>
+    <form id="auth-form">
+      <label class="auth-field" for="auth-email">Email address</label><input class="auth-input" id="auth-email" type="email" autocomplete="email" required placeholder="you@example.com">
+      <label class="auth-field" for="auth-password">Password</label><input class="auth-input" id="auth-password" type="password" autocomplete="current-password" minlength="6" required placeholder="At least 6 characters">
+      <button class="auth-btn" id="auth-submit" type="submit">Sign in</button>
+    </form>
+    <button class="auth-btn google" id="google-signin" type="button">Continue with Google</button>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap"><button class="auth-link" id="auth-toggle" type="button">Create an account</button><button class="auth-link" id="auth-reset" type="button">Forgot password?</button></div>
+    <div class="auth-error" id="auth-error" role="alert"></div>
+    <p class="auth-note">Your LIFEOS data is linked to your account and can sync across browsers and devices when this app is hosted online.</p>
+  </div>
+</div>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="#"><span class="brand-mark">L</span><span>LIFE<span class="brand-light">OS</span><small>PERSONAL COMMAND CENTER</small></span></a>
+    <nav id="main-nav">
+      <button class="nav-item active" data-page="dashboard"><span>◫</span> Dashboard</button>
+      <button class="nav-item" data-page="todo"><span>✓</span> Todo <b id="task-nav-count">0</b></button>
+      <button class="nav-item" data-page="finance"><span>₹</span> Finance</button>
+    </nav>
+    <div class="sidebar-bottom">
+      <button class="secondary-btn compact block" id="export-btn" type="button">⬇ Export backup</button>
+      <div class="account-chip" id="account-chip" hidden><span id="account-email"></span><button id="auth-logout" type="button">Sign out</button></div>
+      <div class="sync-card"><span class="sync-dot"></span><div><strong>Local workspace</strong><small>Autosave is on</small></div></div>
+    </div>
+  </aside>
+  <button class="mobile-nav-backdrop" id="mobile-nav-backdrop" type="button" aria-label="Close navigation"></button>
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn mobile-menu" id="menu-toggle" aria-label="Open menu">☰</button>
+      <div class="breadcrumb">Workspace <span>/</span> <strong id="crumb">Dashboard</strong></div>
+      <form class="smart-bar" id="smart-form" autocomplete="off">
+        <span class="smart-ai" title="AI sorts this into Todo or Finance">✦ AI</span>
+        <input id="smart-input" placeholder="Type anything — “spent 250 on lunch” or “call dentist tomorrow”" aria-label="Smart add">
+        <kbd>/</kbd><button class="primary-btn compact" type="submit">Add</button>
+      </form>
+      <button class="icon-btn" id="theme-toggle" title="Toggle theme" aria-label="Toggle theme">☾</button>
+    </header>
+    <section class="content" id="page-content"></section>
+    <footer class="footer"><span>Made for a more intentional life.</span><span id="save-status">All changes saved</span></footer>
+  </main>
+</div>
+<div class="toast-region" id="toasts" aria-live="polite"></div>
+<div class="modal-backdrop" id="modal-backdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true"></section></div>
+`;

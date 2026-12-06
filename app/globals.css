@@ -102,3 +102,17 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .page-buttons span{white-space:nowrap;font-weight:700}
 .page-buttons button:disabled{opacity:.4;cursor:not-allowed}
 @media(max-width:560px){.list-pagination{align-items:flex-start}.page-buttons{width:100%;justify-content:space-between}.task-row{gap:8px}.bulk-toolbar{gap:8px}}
+
+/* Monthly export controls */
+.export-panel { margin: 14px 0; }
+.export-controls { display:flex; align-items:end; gap:10px; flex-wrap:wrap; margin-top:12px; }
+.export-controls label { display:grid; gap:5px; color:var(--muted, #64748b); font-size:12px; }
+.export-controls .field { min-width:155px; }
+@media (max-width:560px) { .export-controls > * { width:100%; } .export-controls .field { width:100%; } }
+
+/* Monthly export controls */
+.export-panel { margin: 14px 0; }
+.export-controls { display:flex; align-items:end; gap:10px; flex-wrap:wrap; margin-top:12px; }
+.export-controls label { display:grid; gap:5px; color:var(--muted, #64748b); font-size:12px; }
+.export-controls .field { min-width:155px; }
+@media (max-width:560px) { .export-controls > * { width:100%; } .export-controls .field { width:100%; } }

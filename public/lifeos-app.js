@@ -135,7 +135,7 @@ function categoryDonut(list) {
   const palette = ['#6658e8','#1ca77a','#e59b43','#df626b','#3995c8','#9b6bd3','#6b879e','#c47c55'];
   let cursor = 0;
   const stops = cats.map(([name, value], i) => { const start = cursor; cursor += value / total * 100; return `${palette[i % palette.length]} ${start}% ${cursor}%`; });
-  return `<div class="donut-layout"><div class="donut" style="background:conic-gradient(${stops.join(',')})" role="img" aria-label="Expense category distribution"><div><strong>${money(total)}</strong><small>Total spent</small></div></div><div class="donut-legend">${cats.slice(0, 7).map(([name, value], i) => `<div><span><i style="background:${palette[i % palette.length]}"></i>${esc(name)}</span><b>${Math.round(value / total * 100)}%</b></div>`).join('')}${cats.length > 7 ? `<small class="muted">+ ${cats.length - 7} more categories</small>` : ''}</div></div>`;
+  return `<div class="donut-layout"><div class="donut" style="background:conic-gradient(${stops.join(',')})" role="img" aria-label="Expense category distribution"><div><strong>${money(total)}</strong><small>Total spent</small></div></div><div class="donut-legend">${cats.slice(0, 7).map(([name, value], i) => `<div><span><i style="background:${palette[i % palette.length]}"></i>${esc(optionLabel(name))}</span><b>${Math.round(value / total * 100)}%</b></div>`).join('')}${cats.length > 7 ? `<small class="muted">+ ${cats.length - 7} more categories</small>` : ''}</div></div>`;
 }
 function monthlyMetrics(month) {
   const tx = state.transactions.filter(t => t.date.slice(0, 7) === month);
@@ -219,7 +219,8 @@ const OPTION_ICONS = {
   Work:'💼', Personal:'👤', Health:'❤️', Finance:'💰', Learning:'📚', Home:'🏠', Errands:'🛒', Social:'👥',
   Food:'🍽️', Groceries:'🥦', Transport:'🚗', Bills:'🧾', Housing:'🏡', Shopping:'🛍️', Entertainment:'🎬',
   Education:'🎓', 'Personal care':'🧴', Gifts:'🎁', Other:'📦', Salary:'💵', Freelance:'💻', Bonus:'🎉', Refund:'↩️', Gift:'🎁',
-  None:'⏸️', 'No repeat':'⏸️', Daily:'📅', Weekdays:'🗓️', Weekly:'🔁', Monthly:'📆', High:'🔴', Medium:'🟠', Low:'🟢'
+  None:'⏸️', 'No repeat':'⏸️', Daily:'📅', Weekdays:'🗓️', Weekly:'🔁', Monthly:'📆', High:'🔴', Medium:'🟠', Low:'🟢',
+  Expense:'📉', Income:'📈', 'Auto (AI)':'✨'
 };
 const optionLabel = v => `${OPTION_ICONS[v] || '📌'} ${v}`;
 const opts = (list, sel) => list.map(v => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${optionLabel(v)}</option>`).join('');
@@ -245,14 +246,14 @@ function listPagination(scope, page, total) {
 function taskRow(t, selectable = false) {
   const over = !t.done && t.due && t.due < today();
   return `<div class="task-row ${t.done ? 'is-done' : ''}">${selectable ? `<input class="select-task" type="checkbox" data-act="select-task" data-id="${t.id}" ${ui.selectedTaskIds.has(t.id) ? 'checked' : ''} aria-label="Select ${esc(t.title)}">` : ''}<input class="task-check" type="checkbox" data-act="toggle" data-id="${t.id}" ${t.done ? 'checked' : ''} aria-label="Mark ${t.done ? 'not done' : 'done'}">
-    <div class="task-info"><div class="task-name">${esc(t.title)}</div><div class="task-meta"><span class="cat">${esc(t.category)}</span><span class="${over ? 'late' : ''}">${t.done ? '✓ ' + esc(dueLabel(t.completedAt)) : (over ? 'Overdue · ' : '') + esc(dueLabel(t.due))}</span>${t.repeat !== 'None' ? `<span class="rep">↻ ${esc(t.repeat)}</span>` : ''}${t.notes ? `<span title="${esc(t.notes)}">✎ note</span>` : ''}</div></div>
+    <div class="task-info"><div class="task-name">${esc(t.title)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span><span class="${over ? 'late' : ''}">${t.done ? '✓ ' + esc(dueLabel(t.completedAt)) : (over ? 'Overdue · ' : '') + esc(dueLabel(t.due))}</span>${t.repeat !== 'None' ? `<span class="rep">↻ ${esc(t.repeat)}</span>` : ''}${t.notes ? `<span title="${esc(t.notes)}">✎ note</span>` : ''}</div></div>
     <span class="priority ${t.priority}">${t.priority}</span>
     <button class="icon-btn" data-act="edit-task" data-id="${t.id}" title="Edit" aria-label="Edit task">✎</button><button class="icon-btn danger" data-act="del-task" data-id="${t.id}" title="Delete" aria-label="Delete task">🗑</button></div>`;
 }
 const group = (title, list, tone = '') => list.length ? `<div class="group ${tone}"><div class="group-title">${title} <b>${list.length}</b></div>${list.map(taskRow).join('')}</div>` : '';
 const empty = (icon, title, sub) => `<div class="empty"><div class="empty-icon">${icon}</div><strong>${title}</strong><p>${sub}</p></div>`;
 function txRow(t) {
-  return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(t.category)}</span></div></div>
+  return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span></div></div>
     <div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="edit-tx" data-id="${t.id}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${t.id}" title="Delete" aria-label="Delete">🗑</button></div>`;
 }
 
@@ -324,7 +325,7 @@ function dashboard() {
   <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => t.type === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => t.type === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => t.type === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
   ${coachPanel()}
   <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses across all dates</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
-    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(t.category)}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
+    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
   </section>
   <div class="grid analytics-grid"><section class="panel chart-panel"><div class="panel-head"><div><div class="panel-title">14-day cash flow</div><small class="muted">Daily income compared with expenses</small></div><button class="link-btn" data-act="go" data-page="finance">Finance →</button></div>${cashflowChart(14)}</section><section class="panel chart-panel"><div class="panel-title">This month · expense mix</div><small class="muted">Where your money is going</small>${categoryDonut(state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)))}</section></div>
   <div class="grid dash-grid"><div>
@@ -372,11 +373,11 @@ function monthlyBudgetPanel(month, transactions) {
   const totalBudget = rows.reduce((n, [, amount]) => n + amount, 0);
   const totalSpent = rows.reduce((n, [category]) => n + (spentByCategory[category] || 0), 0);
   const remaining = totalBudget - totalSpent;
-  const categoryOptions = EXPENSE_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  const categoryOptions = opts(EXPENSE_CATEGORIES);
   return `<section class="panel budget-panel"><div class="panel-head"><div><div class="panel-title">Monthly budgets</div><small class="muted">Set a spending limit for each expense category in ${esc(month)}.</small></div><span class="analytics-pill">${rows.length} categories</span></div>
     <div class="budget-overview"><div><small>Total budget</small><strong>${money(totalBudget)}</strong></div><div><small>Spent against budgets</small><strong>${money(totalSpent)}</strong></div><div><small>${remaining >= 0 ? 'Remaining' : 'Over budget'}</small><strong class="${remaining < 0 ? 'budget-over' : 'budget-ok'}">${money(Math.abs(remaining))}</strong></div></div>
     <form id="budget-form" class="budget-form"><label>Expense category<select class="field" name="category" required>${categoryOptions}</select></label><label>Monthly limit<input class="field" name="amount" type="number" min="1" step="0.01" required placeholder="e.g. 5000"></label><button class="primary-btn compact" type="submit">Save budget</button></form>
-    <div class="budget-list">${rows.length ? rows.map(([category, amount]) => { const spent = spentByCategory[category] || 0, pct = Math.min(100, spent / amount * 100), over = spent > amount; return `<div class="budget-row"><div class="budget-row-head"><strong>${esc(category)}</strong><span>${money(spent)} / ${money(amount)}</span><button class="icon-btn budget-remove" type="button" data-act="delete-budget" data-month="${esc(month)}" data-category="${esc(category)}" aria-label="Remove ${esc(category)} budget" title="Remove budget">×</button></div><div class="budget-track ${over ? 'over' : ''}"><i style="width:${pct}%"></i></div><small class="${over ? 'budget-over' : 'muted'}">${over ? `Over by ${money(spent - amount)}` : `${Math.round(spent / amount * 100)}% used · ${money(amount - spent)} left`}</small></div>`; }).join('') : `<div class="budget-empty">No monthly budgets yet. Add a category limit above to start tracking your spending.</div>`}</div>
+    <div class="budget-list">${rows.length ? rows.map(([category, amount]) => { const spent = spentByCategory[category] || 0, pct = Math.min(100, spent / amount * 100), over = spent > amount; return `<div class="budget-row"><div class="budget-row-head"><strong>${esc(optionLabel(category))}</strong><span>${money(spent)} / ${money(amount)}</span><button class="icon-btn budget-remove" type="button" data-act="delete-budget" data-month="${esc(month)}" data-category="${esc(category)}" aria-label="Remove ${esc(category)} budget" title="Remove budget">×</button></div><div class="budget-track ${over ? 'over' : ''}"><i style="width:${pct}%"></i></div><small class="${over ? 'budget-over' : 'muted'}">${over ? `Over by ${money(spent - amount)}` : `${Math.round(spent / amount * 100)}% used · ${money(amount - spent)} left`}</small></div>`; }).join('') : `<div class="budget-empty">No monthly budgets yet. Add a category limit above to start tracking your spending.</div>`}</div>
   </section>`;
 }
 
@@ -469,7 +470,7 @@ function addTxModal() {
     <div class="row2"><label>Type<select class="field" name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Date<input class="field" type="date" name="date" value="${esc(date)}" required></label></div>
     <label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required></label>
     <label>Description<input class="field" name="note" placeholder="What was this transaction for?"></label>
-    <label>Category<select class="field" name="category" id="tx-category"><option value="">Auto (AI)</option>${opts(EXPENSE_CATEGORIES)}</select></label>
+    <label>Category<select class="field" name="category" id="tx-category"><option value="">✨ Auto (AI)</option>${opts(EXPENSE_CATEGORIES)}</select></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add transaction</button></div></form>`);
 }
 
@@ -560,7 +561,7 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-ac
 document.addEventListener('change', e => { const el = e.target.closest('[data-act="select-task"]'); if (!el) return; el.checked ? ui.selectedTaskIds.add(el.dataset.id) : ui.selectedTaskIds.delete(el.dataset.id); render(); });
 document.addEventListener('change', e => {
   const typeSelect = e.target.closest('#tx-form [name="type"]');
-  if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">Auto (AI)</option>' + (typeSelect.value === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''); return; }
+  if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">✨ Auto (AI)</option>' + opts(typeSelect.value === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES); return; }
   const el = e.target.closest('.date-pager'); if (!el || !/^\d{4}-\d\d-\d\d$/.test(el.value)) return;
   ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
 });

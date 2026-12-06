@@ -37,19 +37,33 @@ export default function Home() {
 
 const BODY_MARKUP = `
 <div class="auth-screen" id="auth-screen">
-  <div class="auth-card">
+  <div class="auth-card auth-card-wide">
     <div class="auth-brand"><span class="auth-brand-mark">L</span><span>LIFEOS</span></div>
-    <h1 id="auth-title">Welcome back</h1>
-    <p class="auth-sub" id="auth-subtitle">Sign in to securely access your personal command center on any device.</p>
-    <form id="auth-form">
-      <label class="auth-field" for="auth-email">Email address</label><input class="auth-input" id="auth-email" type="email" autocomplete="email" required placeholder="you@example.com">
-      <label class="auth-field" for="auth-password">Password</label><input class="auth-input" id="auth-password" type="password" autocomplete="current-password" minlength="6" required placeholder="At least 6 characters">
-      <button class="auth-btn" id="auth-submit" type="submit">Sign in</button>
-    </form>
-    <button class="auth-btn google" id="google-signin" type="button">Continue with Google</button>
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap"><button class="auth-link" id="auth-toggle" type="button">Create an account</button><button class="auth-link" id="auth-reset" type="button">Forgot password?</button></div>
+    <section id="signin-panel" class="auth-panel">
+      <div class="auth-kicker">YOUR PERSONAL WORKSPACE</div><h1>Welcome back</h1>
+      <p class="auth-sub">Sign in to continue managing your tasks, finances and daily plans.</p>
+      <form id="auth-form">
+        <label class="auth-field" for="auth-email">Email address</label><input class="auth-input" id="auth-email" type="email" autocomplete="email" required placeholder="you@example.com">
+        <label class="auth-field" for="auth-password">Password</label><input class="auth-input" id="auth-password" type="password" autocomplete="current-password" minlength="6" required placeholder="Enter your password">
+        <div class="auth-inline"><span></span><button class="auth-link" id="auth-reset" type="button">Forgot password?</button></div>
+        <button class="auth-btn" id="auth-submit" type="submit">Sign in</button>
+      </form>
+      <div class="auth-divider"><span>OR</span></div><button class="auth-btn google" id="google-signin" type="button">Continue with Google</button>
+      <p class="auth-switch">New to LIFEOS? <button class="auth-link" id="auth-to-signup" type="button">Create an account</button></p>
+    </section>
+    <section id="signup-panel" class="auth-panel" hidden>
+      <div class="auth-kicker">GET STARTED WITH LIFEOS</div><h1>Create your account</h1>
+      <p class="auth-sub">One secure account for your tasks, recurring routines and finances.</p>
+      <form id="signup-form">
+        <label class="auth-field" for="signup-email">Email address</label><input class="auth-input" id="signup-email" type="email" autocomplete="email" required placeholder="you@example.com">
+        <label class="auth-field" for="signup-password">Password</label><input class="auth-input" id="signup-password" type="password" autocomplete="new-password" minlength="6" required placeholder="At least 6 characters">
+        <label class="auth-field" for="signup-confirm">Confirm password</label><input class="auth-input" id="signup-confirm" type="password" autocomplete="new-password" minlength="6" required placeholder="Re-enter your password">
+        <button class="auth-btn" id="signup-submit" type="submit">Create account</button>
+      </form>
+      <p class="auth-switch">Already have an account? <button class="auth-link" id="auth-to-signin" type="button">Sign in</button></p>
+    </section>
     <div class="auth-error" id="auth-error" role="alert"></div>
-    <p class="auth-note">Your LIFEOS data is linked to your account and can sync across browsers and devices when this app is hosted online.</p>
+    <p class="auth-note">Your data is private to your account and syncs across your signed-in devices.</p>
   </div>
 </div>
 <div class="app-shell">

@@ -168,7 +168,14 @@ function toast(msg, opt = {}) {
 }
 function openModal(html) { $('#modal').innerHTML = html; $('#modal-backdrop').hidden = false; setTimeout(() => $('#modal input,#modal select')?.focus(), 30); }
 function closeModal() { $('#modal-backdrop').hidden = true; $('#modal').innerHTML = ''; if (pendingRemoteRender) { pendingRemoteRender = false; render(); } }
-const opts = (list, sel) => list.map(v => `<option ${v === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
+const OPTION_ICONS = {
+  Work:'💼', Personal:'👤', Health:'❤️', Finance:'💰', Learning:'📚', Home:'🏠', Errands:'🛒', Social:'👥',
+  Food:'🍽️', Groceries:'🥦', Transport:'🚗', Bills:'🧾', Housing:'🏡', Shopping:'🛍️', Entertainment:'🎬',
+  Education:'🎓', 'Personal care':'🧴', Gifts:'🎁', Other:'📦', Salary:'💵', Freelance:'💻', Bonus:'🎉', Refund:'↩️', Gift:'🎁',
+  None:'⏸️', 'No repeat':'⏸️', Daily:'📅', Weekdays:'🗓️', Weekly:'🔁', Monthly:'📆', High:'🔴', Medium:'🟠', Low:'🟢'
+};
+const optionLabel = v => `${OPTION_ICONS[v] || '📌'} ${v}`;
+const opts = (list, sel) => list.map(v => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${optionLabel(v)}</option>`).join('');
 
 /* ---------- shared UI pieces ---------- */
 function head(title, sub, actions = '') { return `<div class="page-head"><div><div class="eyebrow">${esc(fmtDay(today()).toUpperCase())}</div><h1>${title}</h1><p>${sub}</p></div><div class="head-actions">${actions}</div></div>`; }
@@ -339,7 +346,7 @@ function addTaskModal() {
   openModal(`<form id="task-form"><h2>Add task</h2><p class="muted">Review the details, then confirm to add this task.</p>
     <label>Task title<input class="field" name="title" placeholder="What do you need to do?" required maxlength="140"></label>
     <div class="row2"><label>Due date<input class="field" type="date" name="due" value="${esc(due)}"></label><label>Priority<select class="field" name="priority"><option value="">Auto</option>${opts(['High', 'Medium', 'Low'])}</select></label></div>
-    <div class="row2"><label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${opts(TODO_CATEGORIES)}</select></label><label>Repeat<select class="field" name="repeat">${REPEATS.map(r => `<option value="${r}">${r === 'None' ? 'No repeat' : r}</option>`).join('')}</select></label></div>
+    <div class="row2"><label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${opts(TODO_CATEGORIES)}</select></label><label>Repeat<select class="field" name="repeat">${REPEATS.map(r => `<option value="${r}">${optionLabel(r === 'None' ? 'No repeat' : r)}</option>`).join('')}</select></label></div>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add task</button></div></form>`);
 }
 function addTxModal() {
@@ -422,7 +429,7 @@ document.addEventListener('change', e => {
   ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
 });
 document.addEventListener('submit', async e => {
-  const f = e.target; if (!f.id || f.id === 'auth-form') return;
+  const f = e.target; if (!f.id || ['auth-form','signup-form'].includes(f.id)) return;
   e.preventDefault(); const fd = new FormData(f);
   if (f.id === 'smart-form') {
     const inp = $('#smart-input'), text = inp.value.trim(); if (!text) return;
@@ -530,21 +537,29 @@ async function loadCloudForUser(user) {
     save(); render();       /* save() pushes the cleaned-up (3-section) data back to the cloud */
   } catch (err) { applyingCloud = false; console.error(err); toast('Could not connect to cloud data. Check Firestore setup and rules.'); render(); }
 }
+function showAuthPage(mode) {
+  authMode = mode;
+  $('#signin-panel').hidden = mode !== 'signin';
+  $('#signup-panel').hidden = mode !== 'signup';
+  authError('');
+}
 $('#auth-form').addEventListener('submit', async e => {
   e.preventDefault(); authError('');
   const email = $('#auth-email').value.trim(), password = $('#auth-password').value;
   $('#auth-submit').disabled = true;
-  try { if (authMode === 'signup') await createUserWithEmailAndPassword(auth, email, password); else await signInWithEmailAndPassword(auth, email, password); }
+  try { await signInWithEmailAndPassword(auth, email, password); }
   catch (err) { authError(friendlyAuthError(err)); } finally { $('#auth-submit').disabled = false; }
 });
-$('#auth-toggle').addEventListener('click', () => {
-  authMode = authMode === 'signin' ? 'signup' : 'signin';
-  $('#auth-title').textContent = authMode === 'signup' ? 'Create your LIFEOS account' : 'Welcome back';
-  $('#auth-subtitle').textContent = authMode === 'signup' ? 'Create one account to access your LIFEOS data across devices.' : 'Sign in to securely access your personal command center on any device.';
-  $('#auth-submit').textContent = authMode === 'signup' ? 'Create account' : 'Sign in';
-  $('#auth-toggle').textContent = authMode === 'signup' ? 'I already have an account' : 'Create an account';
-  $('#auth-password').autocomplete = authMode === 'signup' ? 'new-password' : 'current-password'; authError('');
+$('#signup-form').addEventListener('submit', async e => {
+  e.preventDefault(); authError('');
+  const email = $('#signup-email').value.trim(), password = $('#signup-password').value;
+  if (password !== $('#signup-confirm').value) { authError('Passwords do not match.'); return; }
+  $('#signup-submit').disabled = true;
+  try { await createUserWithEmailAndPassword(auth, email, password); }
+  catch (err) { authError(friendlyAuthError(err)); } finally { $('#signup-submit').disabled = false; }
 });
+$('#auth-to-signup').addEventListener('click', () => showAuthPage('signup'));
+$('#auth-to-signin').addEventListener('click', () => showAuthPage('signin'));
 $('#google-signin').addEventListener('click', async () => { authError(''); try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (err) { authError(friendlyAuthError(err)); } });
 $('#auth-reset').addEventListener('click', async () => {
   const email = $('#auth-email').value.trim(); if (!email) { authError('Enter your email address first.'); return; }

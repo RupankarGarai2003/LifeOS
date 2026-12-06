@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS, canonicalExpenseCategory, canonicalIncomeCategory, canonicalTodoCategory, canonicalTransactionType, isValidDateKey } from '/lifeos-logic.js';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS, canonicalExpenseCategory, canonicalIncomeCategory, canonicalTodoCategory, canonicalTransactionType, isValidDateKey, selectDueTasks } from '/lifeos-logic.js';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -111,7 +111,7 @@ const snapshot = () => { lastSnapshot = JSON.stringify({ tasks: state.tasks, tra
 function undo() { if (!lastSnapshot) return; const s = JSON.parse(lastSnapshot); state.tasks = s.tasks; state.transactions = s.transactions; lastSnapshot = null; commit(); }
 
 /* ---------- selectors ---------- */
-const dayKey = which => /^\d{4}-\d\d-\d\d$/.test(which || '') ? which : (which === 'yesterday' ? yesterday() : today());
+const dayKey = which => isValidDateKey(which) ? which : (which === 'yesterday' ? yesterday() : today());
 const incomplete = () => state.tasks.filter(t => !t.done);
 const taskSort = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) || a.title.localeCompare(b.title);
 const doneOn = k => state.tasks.filter(t => t.done && t.completedAt === k).sort((a, b) => (b.completedTs || '').localeCompare(a.completedTs || ''));
@@ -143,7 +143,7 @@ function monthlyMetrics(month) {
   return { tx, income, expense, net: income - expense, savingsRate: income > 0 ? Math.round((income - expense) / income * 100) : null };
 }
 function progress() {
-  const t0 = today(), done = doneOn(t0).length, left = incomplete().filter(t => !t.due || t.due <= t0).length, total = done + left;
+  const t0 = today(), done = doneOn(t0).length, left = selectDueTasks(state.tasks, t0, t0).length, total = done + left;
   return { done, left, total, pct: total ? Math.round(done / total * 100) : 0 };
 }
 
@@ -313,7 +313,7 @@ function coachPanel() {
 }
 
 function dashboard() {
-  const t0 = today(), inc = incomplete(), over = inc.filter(t => t.due && t.due < t0), dueNow = inc.filter(t => !t.due || t.due <= t0).sort(taskSort);
+  const t0 = today(), inc = incomplete(), over = inc.filter(t => t.due && t.due < t0), dueNow = selectDueTasks(state.tasks, t0, t0).sort(taskSort);
   const pr = progress(), sT = spentOn(t0), sY = spentOn(yesterday()), lim = state.settings.dailyLimit, max = Math.max(sT, sY, 1);
   const delta = sY ? Math.round((sT / sY - 1) * 100) : null;
   return head(greeting() + '.', 'Your day at a glance — tasks, cash flow and useful trends.', `<button class="secondary-btn" data-act="go" data-page="finance">＋ Spending</button><button class="primary-btn" data-act="go" data-page="todo">＋ Task</button>`)
@@ -342,14 +342,14 @@ function dashboard() {
 
 /* ---------- Todo ---------- */
 function todoPage() {
-  const t0 = today(), day = ui.todoDay, k = dayKey(day), inc = incomplete(), doneList = doneOn(k);
-  const all = ui.todoTab === 'due' ? (k >= t0 ? inc.slice().sort(taskSort) : inc.filter(t => t.due === k).sort(taskSort)) : doneList;
+  const t0 = today(), day = ui.todoDay, k = dayKey(day), doneList = doneOn(k);
+  const all = ui.todoTab === 'due' ? selectDueTasks(state.tasks, k, t0).sort(taskSort) : doneList;
   const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE)); ui.todoPage = Math.min(ui.todoPage, pages);
   const visible = all.slice((ui.todoPage - 1) * PAGE_SIZE, ui.todoPage * PAGE_SIZE);
   const visibleIds = new Set(visible.map(t => t.id));
   const selectedVisible = visible.filter(t => ui.selectedTaskIds.has(t.id)).length;
   const rows = visible.map(t => taskRow(t, true)).join('');
-  const dueCount = k >= t0 ? inc.length : inc.filter(t => t.due === k).length;
+  const dueCount = selectDueTasks(state.tasks, k, t0).length;
   const bulk = `<div class="bulk-toolbar"><label><input type="checkbox" data-act="select-page" ${visible.length && selectedVisible === visible.length ? 'checked' : ''} ${visible.length ? '' : 'disabled'}> Select all on this page</label><span>${ui.selectedTaskIds.size} selected</span><button class="danger-btn compact" data-act="delete-selected" ${ui.selectedTaskIds.size ? '' : 'disabled'}>Delete selected</button></div>`;
   return head('Todo', 'Browse every task by date. Select tasks to delete them in bulk.', '')
   + `    <div class="toolbar"><div class="tabs"><button class="tab ${ui.todoTab === 'due' ? 'on' : ''}" data-act="tab" data-tab="due">Due <b>${dueCount}</b></button><button class="tab ${ui.todoTab === 'done' ? 'on' : ''}" data-act="tab" data-tab="done">Done <b>${doneList.length}</b></button></div>${pager('todo', day)}</div>
@@ -493,7 +493,7 @@ function editTxModal(id) {
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save</button></div></form>`);
 }
 function currentVisibleTaskIds() {
-  const k = dayKey(ui.todoDay), all = ui.todoTab === 'due' ? (k >= today() ? incomplete().slice().sort(taskSort) : incomplete().filter(t => t.due === k).sort(taskSort)) : doneOn(k);
+  const k = dayKey(ui.todoDay), all = ui.todoTab === 'due' ? selectDueTasks(state.tasks, k, today()).sort(taskSort) : doneOn(k);
   return all.slice((ui.todoPage - 1) * PAGE_SIZE, ui.todoPage * PAGE_SIZE).map(t => t.id);
 }
 function deleteSelectedTasks() {

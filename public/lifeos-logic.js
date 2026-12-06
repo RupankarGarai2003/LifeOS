@@ -6,6 +6,20 @@ export const isValidDateKey = k => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(k ||
 export const addDays = (k, n) => { const d = toDate(k); d.setDate(d.getDate() + n); return dkey(d); };
 export const todayKey = () => dkey(new Date());
 
+/* Date-aware Due list selection. Past dates show only tasks scheduled on that
+   exact date. Today/future dates include overdue tasks and tasks due through
+   the selected date, but never leak a later task into today's list. Undated
+   tasks are shown in today's Due list only. */
+export function selectDueTasks(tasks, selectedDate, currentDate) {
+  if (!isValidDateKey(selectedDate) || !isValidDateKey(currentDate)) return [];
+  const open = (Array.isArray(tasks) ? tasks : []).filter(task => task && !task.done);
+  if (selectedDate < currentDate) return open.filter(task => task.due === selectedDate);
+  return open.filter(task => {
+    if (!task.due) return selectedDate === currentDate;
+    return isValidDateKey(task.due) && task.due <= selectedDate;
+  });
+}
+
 export const TODO_CATEGORIES = ['Work', 'Personal', 'Health', 'Finance', 'Learning', 'Home', 'Errands', 'Social'];
 export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transport', 'Bills', 'Essential', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
 

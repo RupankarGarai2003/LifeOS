@@ -11,13 +11,13 @@ export const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Gif
 export const REPEATS = ['None', 'Daily', 'Weekdays', 'Weekly', 'Monthly'];
 
 /* ---------- recurrence ---------- */
-export function nextDue(rep, k, anchorDay) {
+export function nextDue(rep, k) {
   const d = toDate(k);
   if (rep === 'Daily') d.setDate(d.getDate() + 1);
   else if (rep === 'Weekly') d.setDate(d.getDate() + 7);
   else if (rep === 'Weekdays') { do d.setDate(d.getDate() + 1); while ([0, 6].includes(d.getDay())); }
   else if (rep === 'Monthly') {
-    const day = Math.max(d.getDate(), anchorDay || 0); d.setDate(1); d.setMonth(d.getMonth() + 1);
+    const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + 1);
     d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
   } else return null;
   return dkey(d);
@@ -31,9 +31,8 @@ export function ensureRecurring(tasks, t0, newId) {
   let changed = false;
   for (const sid in groups) {
     const last = groups[sid].reduce((a, b) => (a.due >= b.due ? a : b));
-    const anchor = Math.max(...groups[sid].map(t => toDate(t.due).getDate()));
     let cur = last.due, guard = 0;
-    while (guard++ < 1000) { const n = nextDue(last.repeat, cur, anchor); if (!n || n > t0) break; cur = n; }
+    while (guard++ < 1000) { const n = nextDue(last.repeat, cur); if (!n || n > t0) break; cur = n; }
     if (cur !== last.due) {
       tasks.push({ ...last, id: newId(), due: cur, done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() });
       changed = true;
@@ -62,12 +61,7 @@ function extractRecurrence(s, t0) {
   if ((m = s.match(/\b(monthly|every\s+month|each month)\b/i))) return { repeat: 'Monthly', hit: m[0] };
   return null;
 }
-function prevWeekday(idx, from) {
-  let k = from;
-  for (let i = 0; i < 8; i++) { if (toDate(k).getDay() === idx) return k; k = addDays(k, -1); }
-  return from;
-}
-function extractDate(s, t0, past = false) {
+function extractDate(s, t0) {
   let m;
   if ((m = s.match(/\bday after tomorrow\b/i))) return { date: addDays(t0, 2), hit: m[0] };
   if ((m = s.match(/\b(tomorrow|tmrw|tmr)\b/i))) return { date: addDays(t0, 1), hit: m[0] };
@@ -76,15 +70,10 @@ function extractDate(s, t0, past = false) {
   if ((m = s.match(/\bin (\d{1,2}) days?\b/i))) return { date: addDays(t0, +m[1]), hit: m[0] };
   if ((m = s.match(/\b(in (?:a|1) week|next week)\b/i))) return { date: addDays(t0, 7), hit: m[0] };
   const y = +t0.slice(0, 4);
-  const fix = (mo, d) => {
-    let k = `${y}-${p2(mo + 1)}-${p2(d)}`;
-    if (past) { if (k > t0) k = `${y - 1}-${p2(mo + 1)}-${p2(d)}`; }
-    else if (k < t0) k = `${y + 1}-${p2(mo + 1)}-${p2(d)}`;
-    return k;
-  };
+  const fix = (mo, d) => { let k = `${y}-${p2(mo + 1)}-${p2(d)}`; if (k < t0) k = `${y + 1}-${p2(mo + 1)}-${p2(d)}`; return k; };
   if ((m = s.match(new RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?' + MON_RE + '\\b', 'i')))) return { date: fix(MON.indexOf(m[2].toLowerCase()), +m[1]), hit: m[0] };
   if ((m = s.match(new RegExp('\\b' + MON_RE + '\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b', 'i')))) return { date: fix(MON.indexOf(m[1].toLowerCase()), +m[2]), hit: m[0] };
-  if ((m = s.match(new RegExp('\\b(?:(next|this|on|by)\\s+)?' + WD_RE + '\\b', 'i')))) return { date: past ? prevWeekday(wdIndex(m[2]), t0) : nextWeekday(wdIndex(m[2]), t0, false), hit: m[0] };
+  if ((m = s.match(new RegExp('\\b(?:(next|this|on|by)\\s+)?' + WD_RE + '\\b', 'i')))) return { date: nextWeekday(wdIndex(m[2]), t0, false), hit: m[0] };
   return null;
 }
 function extractAmount(s) {
@@ -126,16 +115,15 @@ const tidy = s => cap(s.replace(/\s+/g, ' ').replace(/^[\s,.:;\-â€“]+|[\s,.:;\-â
 export function localClassify(raw, t0 = todayKey()) {
   let s = ' ' + String(raw || '').trim() + ' ';
   const rec = extractRecurrence(s, t0); if (rec) s = s.replace(rec.hit, ' ');
-  const dt = extractDate(s, t0), dtPast = extractDate(s, t0, true); if (dt) s = s.replace(dt.hit, ' ');
+  const dt = extractDate(s, t0); if (dt) s = s.replace(dt.hit, ' ');
   let priority = 'Medium';
   let pm;
   if ((pm = s.match(/(\burgent\b|\basap\b|\bimportant\b|\bcritical\b|high priority|\bimmediately\b|!!+)/i))) { priority = 'High'; s = s.replace(pm[0], ' '); }
   else if ((pm = s.match(/(low priority|\bwhenever\b|\bsomeday\b|no rush|\boptional\b)/i))) { priority = 'Low'; s = s.replace(pm[0], ' '); }
   const amt = extractAmount(s);
   const due = rec?.date || dt?.date || '';
-  const past = /\b(spent|paid|bought|purchased|ordered|recharged|cost|costs|charged|donated|tipped|got|received|earned|credited)\b/i.test(raw);
-  /* a past-tense phrase ("spent 300 on 5 Jan") is never a future plan, even if the bare date reads as upcoming */
-  const futureIntent = !!(rec || (due && due > t0 && !past) || /\b(remind|need to|have to|must|should|don't forget|dont forget|todo|to-do|task|schedule|plan to|going to)\b/i.test(raw));
+  const futureIntent = !!(rec || (due && due > t0) || /\b(remind|need to|have to|must|should|don't forget|dont forget|todo|to-do|task|schedule|plan to|going to)\b/i.test(raw));
+  const past = /\b(spent|paid|bought|purchased|ordered|recharged|cost|costs|charged|donated|tipped|got)\b/i.test(raw);
   const expenseWord = /\b(bill|fare|fees?|rent|emi|recharge|expense|subscription)\b/i.test(raw);
   const incomeWord = /\b(salary|received|earned|income|credited|refund(?:ed)?|bonus|payout|stipend|freelance|cashback|sold)\b/i.test(raw);
   let kind = 'todo', confidence = 0.6;
@@ -152,5 +140,5 @@ export function localClassify(raw, t0 = todayKey()) {
   const todoTitle = tidy(stripLead(s));
   const txCategory = kind === 'income' ? pick(INCOME_MAP, raw, 'Other') : pick(EXPENSE_MAP, raw, 'Other');
   const category = pick(TODO_MAP, raw, 'Personal');
-  return { kind, confidence, todoTitle: todoTitle || cap(String(raw).trim()), txNote: txNote || cap(String(raw).trim()), amount: amt?.amount || 0, category, txCategory, due, repeat: rec?.repeat || 'None', priority, txDate: dtPast?.date || '', source: 'local' };
+  return { kind, confidence, todoTitle: todoTitle || cap(String(raw).trim()), txNote: txNote || cap(String(raw).trim()), amount: amt?.amount || 0, category, txCategory, due, repeat: rec?.repeat || 'None', priority, source: 'local' };
 }

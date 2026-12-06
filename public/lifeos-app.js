@@ -225,6 +225,45 @@ function insights() {
   if (!out.length) out.push({ tone: 'info', title: 'You are all set', body: 'Type something like “spent 250 on lunch” or “call dentist tomorrow” in the bar above — AI files it in the right place.' });
   return out.slice(0, 4);
 }
+function buildCoachSummary() {
+  const t0 = today(), month = t0.slice(0, 7), prevMonthDate = toDate(month + '-01');
+  prevMonthDate.setMonth(prevMonthDate.getMonth() - 1);
+  const prevMonth = prevMonthDate.getFullYear() + '-' + String(prevMonthDate.getMonth() + 1).padStart(2, '0');
+  const current = monthlyMetrics(month), previous = monthlyMetrics(prevMonth);
+  const last7 = state.transactions.filter(t => t.date >= addDays(t0, -6) && t.date <= t0);
+  const last30 = state.transactions.filter(t => t.date >= addDays(t0, -29) && t.date <= t0);
+  const overdue = incomplete().filter(t => t.due && t.due < t0);
+  const dueToday = incomplete().filter(t => !t.due || t.due === t0);
+  const completed30 = state.tasks.filter(t => t.done && t.completedAt >= addDays(t0, -29)).length;
+  const categorySpend = byCategory(last30).slice(0, 6).map(([category, amount]) => ({ category, amount: Math.round(amount * 100) / 100 }));
+  return {
+    currency: state.settings.currency || 'INR', period: month,
+    finance: { monthIncome: current.income, monthExpense: current.expense, monthNet: current.net, previousMonthIncome: previous.income, previousMonthExpense: previous.expense,
+      last7DayExpense: sum(last7, 'expense'), last30DayExpense: sum(last30, 'expense'), categorySpend },
+    tasks: { overdue: overdue.length, dueToday: dueToday.length, open: incomplete().length, completedLast30Days: completed30,
+      highPriorityOpen: incomplete().filter(t => t.priority === 'High').length,
+      categories: Object.entries(incomplete().reduce((a, t) => (a[t.category] = (a[t.category] || 0) + 1, a), {})).map(([category, count]) => ({ category, count })) }
+  };
+}
+function localCoachAdvice(summary) {
+  const f = summary.finance, t = summary.tasks, out = [];
+  if (t.overdue) out.push({ title: 'Clear the overdue queue', body: `You have ${t.overdue} overdue task${t.overdue === 1 ? '' : 's'}. Pick one small overdue item and either finish it or reschedule it today.`, priority: 'high' });
+  if (t.highPriorityOpen > 0) out.push({ title: 'Protect time for high-priority work', body: `${t.highPriorityOpen} high-priority task${t.highPriorityOpen === 1 ? ' is' : 's are'} still open. Put the most important one into your next focused work block.`, priority: 'high' });
+  if (f.monthExpense > 0 && f.monthIncome > 0) {
+    const rate = Math.round((f.monthIncome - f.monthExpense) / f.monthIncome * 100);
+    if (rate < 20) out.push({ title: 'Increase your savings buffer', body: `Your current-month savings rate is ${rate}%. Review the largest spending category and set a realistic cap for the rest of the month.`, priority: 'medium' });
+    else out.push({ title: 'Keep your savings momentum', body: `Your current-month savings rate is ${rate}%. Keep tracking the largest categories so this positive balance is sustained.`, priority: 'low' });
+  }
+  if (f.previousMonthExpense > 0 && f.monthExpense > f.previousMonthExpense * 1.15) out.push({ title: 'Review the month-on-month increase', body: `Expenses are ${Math.round((f.monthExpense / f.previousMonthExpense - 1) * 100)}% higher than last month so far. Check whether this is due to timing or a recurring cost.`, priority: 'medium' });
+  if (f.categorySpend.length) { const top = f.categorySpend[0]; out.push({ title: `Watch ${top.category} spending`, body: `${summary.currency} ${top.amount.toLocaleString('en-IN')} was spent in ${top.category} over the last 30 days. Consider a weekly limit if this category is flexible.`, priority: 'medium' }); }
+  if (!out.length) out.push({ title: 'Build a useful baseline', body: 'Add a few tasks and transactions. LIFEOS can then spot spending patterns, workload pressure and practical next steps from your own activity.', priority: 'low' });
+  return out.slice(0, 4);
+}
+function coachPanel() {
+  const s = buildCoachSummary(), advice = localCoachAdvice(s);
+  return `<section class="panel coach-panel" id="coach-panel"><div class="panel-head"><div><div class="panel-title">✦ LIFEOS AI Coach</div><small class="muted">Personalized suggestions from your tasks and transaction trends</small></div><button class="primary-btn compact" type="button" data-act="analyze-data">Analyze my data</button></div><div id="coach-results"><div class="coach-grid">${advice.map((a, i) => `<article class="coach-tip ${a.priority}"><span class="coach-number">0${i + 1}</span><div><strong>${esc(a.title)}</strong><p>${esc(a.body)}</p></div></article>`).join('')}</div><small class="muted coach-foot">Quick insights are calculated from your saved data on this device. Select Analyze my data for a deeper AI review when server AI is configured.</small></div></section>`;
+}
+
 function dashboard() {
   const t0 = today(), inc = incomplete(), over = inc.filter(t => t.due && t.due < t0), dueNow = inc.filter(t => !t.due || t.due <= t0).sort(taskSort);
   const pr = progress(), sT = spentOn(t0), sY = spentOn(yesterday()), lim = state.settings.dailyLimit, max = Math.max(sT, sY, 1);
@@ -236,6 +275,7 @@ function dashboard() {
     ${stat('Spent today', money(sT), delta === null ? 'No spending yesterday' : `${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)}% vs yesterday`, lim && sT > lim ? 'bad' : '')}
     ${stat('Income today', money(sum(txOn(t0), 'income')), `Net ${money(sum(txOn(t0), 'income') - sT)}`)}</div>
   <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => t.type === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => t.type === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => t.type === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
+  ${coachPanel()}
   <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses across all dates</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
     ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(t.category)}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
   </section>
@@ -403,6 +443,24 @@ function deleteTask(id) {
 }
 function deleteTx(id) { snapshot(); state.transactions = state.transactions.filter(x => x.id !== id); commit(); toast('Transaction deleted', { undo: true }); }
 
+async function analyzePersonalData(button) {
+  const target = $('#coach-results'); if (!target) return;
+  const summary = buildCoachSummary();
+  const fallback = localCoachAdvice(summary);
+  button.disabled = true; button.textContent = 'Analyzing…';
+  target.innerHTML = '<div class="coach-loading">Reviewing your task load and finance trends…</div>';
+  let advice = fallback, source = 'On-device analysis';
+  try {
+    if (currentUser) {
+      const token = await currentUser.getIdToken();
+      const response = await fetch('/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ summary }) });
+      if (response.ok) { const result = await response.json(); if (Array.isArray(result.advice) && result.advice.length) { advice = result.advice.slice(0, 5); source = 'AI analysis'; } }
+    }
+  } catch (error) { console.warn('AI coach unavailable; using local analysis', error); }
+  target.innerHTML = `<div class="coach-grid">${advice.map((a, i) => `<article class="coach-tip ${esc(a.priority || 'medium')}"><span class="coach-number">0${i + 1}</span><div><strong>${esc(a.title)}</strong><p>${esc(a.body)}</p></div></article>`).join('')}</div><small class="muted coach-foot">${source}. Based on your saved tasks and transaction summaries; no transaction notes or task titles are sent to the AI service.</small>`;
+  button.disabled = false; button.textContent = 'Analyze again';
+}
+
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el) { if (e.target === $('#modal-backdrop')) closeModal(); return; }
   const a = el.dataset.act;
@@ -415,6 +473,7 @@ document.addEventListener('click', e => {
   else if (a === 'select-page') { const visible = currentVisibleTaskIds(); visible.forEach(id => el.checked ? ui.selectedTaskIds.add(id) : ui.selectedTaskIds.delete(id)); render(); }
   else if (a === 'delete-selected') deleteSelectedTasks();
   else if (a === 'export-month') exportMonthReport($('#export-month')?.value);
+  else if (a === 'analyze-data') analyzePersonalData(el);
   else if (a === 'pager') { ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.dataset.day; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render(); }
   else if (a === 'edit-task') editTaskModal(el.dataset.id);
   else if (a === 'edit-tx') editTxModal(el.dataset.id);

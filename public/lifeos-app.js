@@ -43,7 +43,14 @@ function normalize(x) {
   });
   const transactions = (Array.isArray(x.transactions) ? x.transactions : []).filter(t => t && ['income', 'expense'].includes(t.type) && Number(t.amount) > 0 && t.date)
     .map(t => ({ id: t.id || uid(), type: t.type, amount: Number(t.amount), category: t.category || 'Other', date: t.date, note: t.note || '', createdAt: t.createdAt || '' }));
-  return { version: 2, settings: { ...base.settings, ...(x.settings || {}), theme: x.settings?.theme === 'dark' ? 'dark' : 'light', dailyLimit: Number(x.settings?.dailyLimit) || 0 }, tasks, transactions };
+  const monthlyBudgets = {};
+  const rawBudgets = x.settings?.monthlyBudgets && typeof x.settings.monthlyBudgets === 'object' ? x.settings.monthlyBudgets : {};
+  Object.entries(rawBudgets).forEach(([month, entries]) => {
+    if (!/^\d{4}-\d{2}$/.test(month) || !entries || typeof entries !== 'object') return;
+    monthlyBudgets[month] = {};
+    Object.entries(entries).forEach(([category, amount]) => { const value = Number(amount); if (category && Number.isFinite(value) && value > 0) monthlyBudgets[month][category] = value; });
+  });
+  return { version: 2, settings: { ...base.settings, ...(x.settings || {}), theme: x.settings?.theme === 'dark' ? 'dark' : 'light', dailyLimit: Number(x.settings?.dailyLimit) || 0, monthlyBudgets }, tasks, transactions };
 }
 function load() {
   try {
@@ -308,6 +315,22 @@ function todoPage() {
     <section class="panel list-panel">${bulk}${rows || empty('✓', ui.todoTab === 'done' ? 'No completed tasks' : 'No tasks found', 'Add a task or choose another date.')}${listPagination('todo', ui.todoPage, all.length)}</section>`;
 }
 
+/* ---------- Monthly category budgets ---------- */
+function monthlyBudgetPanel(month, transactions) {
+  const budgets = state.settings.monthlyBudgets?.[month] || {};
+  const spentByCategory = Object.fromEntries(byCategory(transactions));
+  const rows = Object.entries(budgets).sort((a, b) => a[0].localeCompare(b[0]));
+  const totalBudget = rows.reduce((n, [, amount]) => n + amount, 0);
+  const totalSpent = rows.reduce((n, [category]) => n + (spentByCategory[category] || 0), 0);
+  const remaining = totalBudget - totalSpent;
+  const categoryOptions = EXPENSE_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  return `<section class="panel budget-panel"><div class="panel-head"><div><div class="panel-title">Monthly budgets</div><small class="muted">Set a spending limit for each expense category in ${esc(month)}.</small></div><span class="analytics-pill">${rows.length} categories</span></div>
+    <div class="budget-overview"><div><small>Total budget</small><strong>${money(totalBudget)}</strong></div><div><small>Spent against budgets</small><strong>${money(totalSpent)}</strong></div><div><small>${remaining >= 0 ? 'Remaining' : 'Over budget'}</small><strong class="${remaining < 0 ? 'budget-over' : 'budget-ok'}">${money(Math.abs(remaining))}</strong></div></div>
+    <form id="budget-form" class="budget-form"><label>Expense category<select class="field" name="category" required>${categoryOptions}</select></label><label>Monthly limit<input class="field" name="amount" type="number" min="1" step="0.01" required placeholder="e.g. 5000"></label><button class="primary-btn compact" type="submit">Save budget</button></form>
+    <div class="budget-list">${rows.length ? rows.map(([category, amount]) => { const spent = spentByCategory[category] || 0, pct = Math.min(100, spent / amount * 100), over = spent > amount; return `<div class="budget-row"><div class="budget-row-head"><strong>${esc(category)}</strong><span>${money(spent)} / ${money(amount)}</span><button class="icon-btn budget-remove" type="button" data-act="delete-budget" data-month="${esc(month)}" data-category="${esc(category)}" aria-label="Remove ${esc(category)} budget" title="Remove budget">×</button></div><div class="budget-track ${over ? 'over' : ''}"><i style="width:${pct}%"></i></div><small class="${over ? 'budget-over' : 'muted'}">${over ? `Over by ${money(spent - amount)}` : `${Math.round(spent / amount * 100)}% used · ${money(amount - spent)} left`}</small></div>`; }).join('') : `<div class="budget-empty">No monthly budgets yet. Add a category limit above to start tracking your spending.</div>`}</div>
+  </section>`;
+}
+
 /* ---------- Finance ---------- */
 function financePage() {
   const day = ui.finDay, k = dayKey(day), allTransactions = txOn(k), pages = Math.max(1, Math.ceil(allTransactions.length / PAGE_SIZE)); ui.finPage = Math.min(ui.finPage, pages); const list = allTransactions.slice((ui.finPage - 1) * PAGE_SIZE, ui.finPage * PAGE_SIZE), spent = sum(allTransactions, 'expense'), inc = sum(allTransactions, 'income'), other = spentOn(addDays(k, -1));
@@ -317,6 +340,7 @@ function financePage() {
   + `<div class="toolbar">${pager('fin', day)}<form id="limit-form" class="limit-form"><label>Daily limit <input class="field sm" name="limit" type="number" min="0" step="1" value="${lim || ''}" placeholder="off"></label><button class="secondary-btn compact" type="submit">Set</button></form></div>`
   + `<section class="panel list-panel finance-transactions"><div class="panel-head"><div><div class="panel-title">${esc(fmtDay(k))} transactions</div><small class="muted">${allTransactions.length} entries for this date</small></div><button class="primary-btn compact" type="button" data-act="add-tx">＋ Transaction</button></div>${list.map(txRow).join('') || empty('₹', 'No transactions for this date', 'Choose another date or add a transaction.')}${listPagination('fin', ui.finPage, allTransactions.length)}</section>`
   + `<div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>`
+  + monthlyBudgetPanel(k.slice(0, 7), state.transactions.filter(t => t.date.slice(0, 7) === k.slice(0, 7)))
   + (() => { const month = k.slice(0, 7), m = monthlyMetrics(month); return `<section class="panel chart-panel finance-analytics"><div class="panel-head"><div><div class="panel-title">${esc(month)} · monthly analytics</div><small class="muted">Based on all transactions recorded in this month</small></div><span class="analytics-pill">${m.tx.length} transactions</span></div><div class="grid stats-grid three mini-stats">${stat('Month income', money(m.income), 'All income entries', 'good')}${stat('Month expenses', money(m.expense), 'All expense entries')}${stat('Net savings', money(m.net), m.savingsRate === null ? 'Add income to calculate savings rate' : `Savings rate ${m.savingsRate}%`, m.net >= 0 ? 'good' : 'bad')}</div><div class="grid analytics-grid"><div><div class="panel-title">Income vs expenses · last 14 days</div>${cashflowChart(14, k)}</div><div><div class="panel-title">Monthly expense mix</div>${categoryDonut(m.tx)}</div></div></section>`; })()
   + `${lim > 0 && k === today() ? `<section class="panel"><div class="limit"><div class="bar ${spent > lim ? 'over' : ''}"><i style="width:${Math.min(100, spent / lim * 100)}%"></i></div><small>${money(spent)} of ${money(lim)} daily limit${spent > lim ? ' — exceeded' : ` — ${money(lim - spent)} left`}</small></div></section>` : ''}
   <section class="panel export-panel"><div class="panel-head"><div><div class="panel-title">Monthly data export</div><small class="muted">Export income and expense transactions only as an Excel-friendly CSV.</small></div></div><div class="export-controls"><label>Month <input class="field" type="month" id="export-month" value="${esc(k.slice(0, 7))}"></label><button class="secondary-btn" type="button" data-act="export-month">⬇ Export month data</button></div></section>
@@ -473,6 +497,7 @@ document.addEventListener('click', e => {
   else if (a === 'select-page') { const visible = currentVisibleTaskIds(); visible.forEach(id => el.checked ? ui.selectedTaskIds.add(id) : ui.selectedTaskIds.delete(id)); render(); }
   else if (a === 'delete-selected') deleteSelectedTasks();
   else if (a === 'export-month') exportMonthReport($('#export-month')?.value);
+  else if (a === 'delete-budget') { const month = el.dataset.month, category = el.dataset.category; if (state.settings.monthlyBudgets?.[month]?.[category] && confirm(`Remove the ${category} budget for ${month}?`)) { delete state.settings.monthlyBudgets[month][category]; if (!Object.keys(state.settings.monthlyBudgets[month]).length) delete state.settings.monthlyBudgets[month]; save(); render(); toast(`${category} budget removed`); } }
   else if (a === 'analyze-data') analyzePersonalData(el);
   else if (a === 'pager') { ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.dataset.day; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render(); }
   else if (a === 'edit-task') editTaskModal(el.dataset.id);
@@ -517,6 +542,12 @@ document.addEventListener('submit', async e => {
   } else if (f.id === 'limit-form') {
     state.settings.dailyLimit = Math.max(0, Number(fd.get('limit')) || 0); save(); render();
     toast(state.settings.dailyLimit ? `Daily limit set to ${money(state.settings.dailyLimit)}` : 'Daily limit turned off');
+  } else if (f.id === 'budget-form') {
+    const month = ui.finDay.slice(0, 7), category = String(fd.get('category') || ''), amount = Number(fd.get('amount'));
+    if (!category || !Number.isFinite(amount) || amount <= 0) { toast('Enter a valid monthly budget'); return; }
+    if (!state.settings.monthlyBudgets) state.settings.monthlyBudgets = {};
+    if (!state.settings.monthlyBudgets[month]) state.settings.monthlyBudgets[month] = {};
+    state.settings.monthlyBudgets[month][category] = amount; save(); render(); toast(`${category} budget saved for ${month}`);
   } else if (f.id === 'edit-task-form') {
     const t = state.tasks.find(x => x.id === f.dataset.id); if (!t) return closeModal();
     snapshot();

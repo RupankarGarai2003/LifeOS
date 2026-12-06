@@ -217,7 +217,7 @@ function openModal(html) { $('#modal').innerHTML = html; $('#modal-backdrop').hi
 function closeModal() { $('#modal-backdrop').hidden = true; $('#modal').innerHTML = ''; if (pendingRemoteRender) { pendingRemoteRender = false; render(); } }
 const OPTION_ICONS = {
   Work:'💼', Personal:'👤', Health:'❤️', Finance:'💰', Learning:'📚', Home:'🏠', Errands:'🛒', Social:'👥',
-  Food:'🍽️', Groceries:'🥦', Transport:'🚗', Bills:'🧾', Housing:'🏡', Shopping:'🛍️', Entertainment:'🎬',
+  Food:'🍽️', Groceries:'🥦', Transport:'🚗', Bills:'🧾', Essential:'📌', Housing:'🏡', Shopping:'🛍️', Entertainment:'🎬',
   Education:'🎓', 'Personal care':'🧴', Gifts:'🎁', Other:'📦', Salary:'💵', Freelance:'💻', Bonus:'🎉', Refund:'↩️', Gift:'🎁',
   None:'⏸️', 'No repeat':'⏸️', Daily:'📅', Weekdays:'🗓️', Weekly:'🔁', Monthly:'📆', High:'🔴', Medium:'🟠', Low:'🟢',
   Expense:'📉', Income:'📈', 'Auto (AI)':'✨'

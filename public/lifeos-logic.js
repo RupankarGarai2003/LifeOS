@@ -7,7 +7,7 @@ export const addDays = (k, n) => { const d = toDate(k); d.setDate(d.getDate() + 
 export const todayKey = () => dkey(new Date());
 
 export const TODO_CATEGORIES = ['Work', 'Personal', 'Health', 'Finance', 'Learning', 'Home', 'Errands', 'Social'];
-export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transport', 'Bills', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
+export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transport', 'Bills', 'Essential', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
 
 // Normalize historical and alternate spellings so budgets always match transactions.
 export function canonicalExpenseCategory(value) {
@@ -15,6 +15,7 @@ export function canonicalExpenseCategory(value) {
   const key = raw.toLowerCase().replace(/[^a-z]/g, '');
   const aliases = {
     transport: 'Transport', transportation: 'Transport', transportaion: 'Transport', transportion: 'Transport',
+    essential: 'Essential', essentials: 'Essential', gas: 'Essential', cookinggas: 'Essential',
     grocery: 'Groceries', groceries: 'Groceries', personalcare: 'Personal care', personalhygiene: 'Personal care',
     utility: 'Bills', utilities: 'Bills', bill: 'Bills', medical: 'Health', dining: 'Food'
   };
@@ -146,7 +147,8 @@ const EXPENSE_MAP = [
   ['Personal care', /(salon|haircut|\bspa\b|grooming|skincare)/i],
   ['Gifts', /(gift|donat|charity|tip\b)/i],
   ['Housing', /(\brent\b|maintenance|furniture|repair|plumber|electrician)/i],
-  ['Bills', /(electric|water|wifi|internet|broadband|recharge|\bgas\b|phone|mobile|\bdth\b|\bemi\b|insurance|\bbill|tax)/i],
+  ['Essential', /(cooking gas|\blpg\b|\bgas cylinder\b|\bgas refill\b|\bgas\b)/i],
+  ['Bills', /(electric|water|wifi|internet|broadband|recharge|phone|mobile|\bdth\b|\bemi\b|insurance|\bbill|tax)/i],
 ];
 const INCOME_MAP = [['Salary', /(salary|stipend|payroll)/i], ['Freelance', /(freelance|client|project|invoice)/i], ['Bonus', /(bonus|incentive)/i], ['Refund', /(refund|cashback|reversal)/i], ['Gift', /gift/i]];
 const TODO_MAP = [

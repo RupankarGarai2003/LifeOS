@@ -6,7 +6,7 @@ export const addDays = (k, n) => { const d = toDate(k); d.setDate(d.getDate() + 
 export const todayKey = () => dkey(new Date());
 
 export const TODO_CATEGORIES = ['Work', 'Personal', 'Health', 'Finance', 'Learning', 'Home', 'Errands', 'Social'];
-export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transport', 'Bills', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
+export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transportaion', 'Bills', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
 export const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Gift', 'Other'];
 export const REPEATS = ['None', 'Daily', 'Weekdays', 'Weekly', 'Monthly'];
 
@@ -103,7 +103,7 @@ const pick = (map, text, fallback) => { for (const [cat, re] of map) if (re.test
 const EXPENSE_MAP = [
   ['Groceries', /(grocer|vegetable|fruits?\b|milk|supermarket|bigbasket|blinkit|zepto|kirana|eggs)/i],
   ['Food', /(lunch|dinner|breakfast|snack|coffee|\btea\b|chai|restaurant|cafe|pizza|burger|biryani|swiggy|zomato|meal|food|ice ?cream|juice|momo|dessert)/i],
-  ['Transport', /(uber|\bola\b|rapido|\bauto\b|\bcab\b|taxi|metro|\bbus\b|train|petrol|diesel|fuel|fare|parking|toll|flight|ticket)/i],
+  ['Transportaion', /(uber|\bola\b|rapido|\bauto\b|\bcab\b|taxi|metro|\bbus\b|train|petrol|diesel|fuel|fare|parking|toll|flight|ticket)/i],
   ['Entertainment', /(movie|netflix|spotify|game|concert|party|prime|hotstar|bookmyshow|subscription|outing)/i],
   ['Health', /(doctor|medicine|pharmacy|hospital|clinic|gym|medical|dentist|lab test|checkup)/i],
   ['Education', /(course|\bbook|tuition|school|college|exam|udemy|stationery|coaching)/i],

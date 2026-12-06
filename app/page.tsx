@@ -71,6 +71,7 @@ const BODY_MARKUP = `
     <header class="topbar">
       <button class="icon-btn mobile-menu" id="menu-toggle" aria-label="Open menu">☰</button>
       <div class="breadcrumb">Workspace <span>/</span> <strong id="crumb">Dashboard</strong></div>
+      <div class="top-add-actions"><button class="secondary-btn compact" type="button" data-act="add-tx">＋ Transaction</button><button class="primary-btn compact" type="button" data-act="add-task">＋ Task</button></div>
       <form class="smart-bar" id="smart-form" autocomplete="off">
         <span class="smart-ai" title="AI sorts this into Todo or Finance">✦ AI</span>
         <input id="smart-input" placeholder="Type anything — “spent 250 on lunch” or “call dentist tomorrow”" aria-label="Smart add">

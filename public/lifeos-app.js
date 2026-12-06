@@ -255,14 +255,7 @@ function todoPage() {
   const dueCount = k >= t0 ? inc.length : inc.filter(t => t.due === k).length;
   const bulk = `<div class="bulk-toolbar"><label><input type="checkbox" data-act="select-page" ${visible.length && selectedVisible === visible.length ? 'checked' : ''} ${visible.length ? '' : 'disabled'}> Select all on this page</label><span>${ui.selectedTaskIds.size} selected</span><button class="danger-btn compact" data-act="delete-selected" ${ui.selectedTaskIds.size ? '' : 'disabled'}>Delete selected</button></div>`;
   return head('Todo', 'Browse every task by date. Select tasks to delete them in bulk.', '')
-  + `<section class="panel"><form id="task-form" class="add-form">
-      <input class="field grow" name="title" placeholder="Add a task… e.g. “Submit report by Friday, urgent” or “Gym every Monday”" autocomplete="off" required>
-      <input class="field" type="date" name="due" value="${esc(k)}" aria-label="Due date">
-      <select class="field" name="priority" aria-label="Priority"><option value="">Priority: Auto</option>${opts(['High', 'Medium', 'Low'])}</select>
-      <select class="field" name="category" aria-label="Category"><option value="">Category: Auto (AI)</option>${opts(TODO_CATEGORIES)}</select>
-      <select class="field" name="repeat" aria-label="Repeat">${REPEATS.map(r => `<option value="${r}">${r === 'None' ? 'No repeat' : 'Repeat: ' + r}</option>`).join('')}</select>
-      <button class="primary-btn" type="submit">Add</button></form></section>
-    <div class="toolbar"><div class="tabs"><button class="tab ${ui.todoTab === 'due' ? 'on' : ''}" data-act="tab" data-tab="due">Due <b>${dueCount}</b></button><button class="tab ${ui.todoTab === 'done' ? 'on' : ''}" data-act="tab" data-tab="done">Done <b>${doneList.length}</b></button></div>${pager('todo', day)}</div>
+  + `    <div class="toolbar"><div class="tabs"><button class="tab ${ui.todoTab === 'due' ? 'on' : ''}" data-act="tab" data-tab="due">Due <b>${dueCount}</b></button><button class="tab ${ui.todoTab === 'done' ? 'on' : ''}" data-act="tab" data-tab="done">Done <b>${doneList.length}</b></button></div>${pager('todo', day)}</div>
     <section class="panel list-panel">${bulk}${rows || empty('✓', ui.todoTab === 'done' ? 'No completed tasks' : 'No tasks found', 'Add a task or choose another date.')}${listPagination('todo', ui.todoPage, all.length)}</section>`;
 }
 
@@ -277,12 +270,6 @@ function financePage() {
   + `<div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>`
   + (() => { const month = k.slice(0, 7), m = monthlyMetrics(month); return `<section class="panel chart-panel finance-analytics"><div class="panel-head"><div><div class="panel-title">${esc(month)} · monthly analytics</div><small class="muted">Based on all transactions recorded in this month</small></div><span class="analytics-pill">${m.tx.length} transactions</span></div><div class="grid stats-grid three mini-stats">${stat('Month income', money(m.income), 'All income entries', 'good')}${stat('Month expenses', money(m.expense), 'All expense entries')}${stat('Net savings', money(m.net), m.savingsRate === null ? 'Add income to calculate savings rate' : `Savings rate ${m.savingsRate}%`, m.net >= 0 ? 'good' : 'bad')}</div><div class="grid analytics-grid"><div><div class="panel-title">Income vs expenses · last 14 days</div>${cashflowChart(14, k)}</div><div><div class="panel-title">Monthly expense mix</div>${categoryDonut(m.tx)}</div></div></section>`; })()
   + `${lim > 0 && k === today() ? `<section class="panel"><div class="limit"><div class="bar ${spent > lim ? 'over' : ''}"><i style="width:${Math.min(100, spent / lim * 100)}%"></i></div><small>${money(spent)} of ${money(lim)} daily limit${spent > lim ? ' — exceeded' : ` — ${money(lim - spent)} left`}</small></div></section>` : ''}
-  <section class="panel"><form id="tx-form" class="add-form">
-    <input class="field" type="date" name="date" value="${esc(k)}" aria-label="Transaction date"><select class="field" name="type" aria-label="Type"><option value="expense">Expense</option><option value="income">Income</option></select>
-    <input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="Amount" required style="max-width:130px">
-    <input class="field grow" name="note" placeholder="What was it? e.g. “lunch at Subway” — AI picks the category" autocomplete="off">
-    <select class="field" name="category" aria-label="Category"><option value="">Category: Auto (AI)</option>${opts(EXPENSE_CATEGORIES)}</select>
-    <button class="primary-btn" type="submit">Add transaction</button></form></section>
   <div class="grid dash-grid"><section class="panel list-panel"><div class="panel-title pad">${esc(fmtDay(k))} transactions</div>${list.map(txRow).join('') || empty('₹', 'No transactions', 'Add one above, or type it in the smart bar at the top.')}${listPagination('fin', ui.finPage, allTransactions.length)}</section>
   <section class="panel"><div class="panel-title">By category</div>${cats.map(([c, v]) => `<div class="cmp"><span>${esc(c)}</span><div class="bar"><i style="width:${v / maxCat * 100}%"></i></div><b>${money(v)}</b></div>`).join('') || '<p class="muted">No spending to break down.</p>'}</section></div>`;
 }
@@ -345,6 +332,24 @@ function toggleTask(id, checked) {
   commit();
   toast(checked ? 'Moved to Done ✓' : 'Moved back to Due', { undo: true });
 }
+function addTaskModal() {
+  const due = dayKey(ui.todoDay || today());
+  openModal(`<form id="task-form"><h2>Add task</h2><p class="muted">Review the details, then confirm to add this task.</p>
+    <label>Task title<input class="field" name="title" placeholder="What do you need to do?" required maxlength="140"></label>
+    <div class="row2"><label>Due date<input class="field" type="date" name="due" value="${esc(due)}"></label><label>Priority<select class="field" name="priority"><option value="">Auto</option>${opts(['High', 'Medium', 'Low'])}</select></label></div>
+    <div class="row2"><label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${opts(TODO_CATEGORIES)}</select></label><label>Repeat<select class="field" name="repeat">${REPEATS.map(r => `<option value="${r}">${r === 'None' ? 'No repeat' : r}</option>`).join('')}</select></label></div>
+    <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add task</button></div></form>`);
+}
+function addTxModal() {
+  const date = dayKey(ui.finDay || today());
+  openModal(`<form id="tx-form"><h2>Add transaction</h2><p class="muted">Review the details, then confirm to save this transaction.</p>
+    <div class="row2"><label>Type<select class="field" name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Date<input class="field" type="date" name="date" value="${esc(date)}" required></label></div>
+    <label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required></label>
+    <label>Description<input class="field" name="note" placeholder="What was this transaction for?"></label>
+    <label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${opts([...new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES])])}</select></label>
+    <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add transaction</button></div></form>`);
+}
+
 function editTaskModal(id) {
   const t = state.tasks.find(x => x.id === id); if (!t) return;
   openModal(`<form id="edit-task-form" data-id="${id}"><h2>Edit task</h2>
@@ -394,6 +399,8 @@ document.addEventListener('click', e => {
   const a = el.dataset.act;
   if (a === 'toggle') return;               /* handled on change */
   if (a === 'go') setPage(el.dataset.page);
+  else if (a === 'add-task') addTaskModal();
+  else if (a === 'add-tx') addTxModal();
   else if (a === 'tab') { ui.todoTab = el.dataset.tab; ui.todoPage = 1; ui.selectedTaskIds.clear(); render(); }
   else if (a === 'list-page') { const key = el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'; ui[key] = Number(el.dataset.page) || 1; if (key === 'todoPage') ui.selectedTaskIds.clear(); render(); }
   else if (a === 'select-page') { const visible = currentVisibleTaskIds(); visible.forEach(id => el.checked ? ui.selectedTaskIds.add(id) : ui.selectedTaskIds.delete(id)); render(); }
@@ -429,7 +436,7 @@ document.addEventListener('submit', async e => {
     const repeat = fd.get('repeat') !== 'None' ? fd.get('repeat') : r.repeat;
     snapshot();
     state.tasks.push(makeTask({ title: cleanTitle, due: fd.get('due') || r.due, priority: fd.get('priority') || r.priority, category: fd.get('category') || r.category, repeat }));
-    commit(); toast('Task added to Due', { undo: true });
+    closeModal(); commit(); toast('Task added to Due', { undo: true });
   } else if (f.id === 'tx-form') {
     ui.finPage = 1;
     const note = String(fd.get('note') || '').trim(), type = fd.get('type'), amount = Number(fd.get('amount'));
@@ -438,7 +445,7 @@ document.addEventListener('submit', async e => {
     if (!category) category = note ? (await aiClassify(`${note} ${amount}`)).txCategory : 'Other';
     snapshot();
     state.transactions.push(makeTx({ type, amount, category, note, date: fd.get('date') || dayKey(ui.finDay) }));
-    commit(); toast(`${type === 'income' ? 'Income' : 'Expense'} added · ${category}`, { undo: true });
+    closeModal(); commit(); toast(`${type === 'income' ? 'Income' : 'Expense'} added · ${category}`, { undo: true });
   } else if (f.id === 'limit-form') {
     state.settings.dailyLimit = Math.max(0, Number(fd.get('limit')) || 0); save(); render();
     toast(state.settings.dailyLimit ? `Daily limit set to ${money(state.settings.dailyLimit)}` : 'Daily limit turned off');

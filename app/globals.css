@@ -116,3 +116,24 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .export-controls label { display:grid; gap:5px; color:var(--muted, #64748b); font-size:12px; }
 .export-controls .field { min-width:155px; }
 @media (max-width:560px) { .export-controls > * { width:100%; } .export-controls .field { width:100%; } }
+
+/* LIFEOS analytics: responsive cash-flow and category visualizations */
+.analytics-grid{grid-template-columns:minmax(0,1.35fr) minmax(280px,1fr);align-items:stretch;margin:0 0 16px}
+.chart-panel{min-width:0;overflow:hidden}
+.chart-legend{display:flex;gap:16px;justify-content:flex-end;color:var(--muted);font-size:11px;margin:2px 0 8px}
+.chart-legend span{display:flex;align-items:center;gap:6px}
+.legend-dot{display:inline-block;width:8px;height:8px;border-radius:50%}.legend-dot.income{background:var(--green)}.legend-dot.expense{background:var(--red)}
+.cashflow-chart{height:174px;display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:5px;align-items:stretch;border-bottom:1px solid var(--line);padding:8px 2px 0}
+.chart-day{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:0;gap:6px}
+.chart-pair{height:140px;width:100%;display:flex;align-items:flex-end;justify-content:center;gap:3px;border-bottom:0}
+.chart-bar{display:block;width:min(11px,38%);min-height:0;border-radius:4px 4px 0 0;transition:height .25s}
+.chart-bar.income{background:var(--green)}.chart-bar.expense{background:var(--red)}
+.chart-day small{font-size:9px;color:var(--muted);white-space:nowrap;transform:translateY(1px)}
+.donut-layout{display:flex;align-items:center;gap:18px;margin-top:16px;min-height:150px}
+.donut{width:142px;height:142px;flex:none;border-radius:50%;display:grid;place-items:center}
+.donut>div{width:94px;height:94px;border-radius:50%;background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.donut strong{font-size:13px;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.donut small{font-size:10px;color:var(--muted)}
+.donut-legend{display:grid;gap:8px;flex:1;min-width:0}.donut-legend>div{display:flex;justify-content:space-between;gap:8px;font-size:11px}.donut-legend span{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.donut-legend i{width:8px;height:8px;border-radius:50%;flex:none}.donut-legend b{font-variant-numeric:tabular-nums}.chart-empty{padding:28px 8px;color:var(--muted);font-size:12px;text-align:center}
+.finance-analytics{margin:0 0 16px}.finance-analytics .mini-stats{margin:14px 0}.finance-analytics .mini-stats .stat-card{box-shadow:none}.analytics-pill{font-size:11px;color:var(--muted);background:var(--surface-2);border-radius:99px;padding:5px 9px;white-space:nowrap}
+@media(max-width:1050px){.analytics-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.cashflow-chart{gap:2px;height:150px}.chart-pair{height:116px}.chart-day small{font-size:8px}.donut-layout{gap:12px}.donut{width:118px;height:118px}.donut>div{width:78px;height:78px}.donut strong{font-size:11px}.donut-legend{gap:6px}}

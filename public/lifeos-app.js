@@ -83,6 +83,26 @@ function byCategory(list) {
   const m = {}; list.filter(t => t.type === 'expense').forEach(t => { m[t.category] = (m[t.category] || 0) + t.amount; });
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
 }
+
+function cashflowChart(days = 14, end = today()) {
+  const keys = Array.from({ length: days }, (_, i) => addDays(end, i - days + 1));
+  const rows = keys.map(k => ({ key: k, label: toDate(k).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), income: sum(txOn(k), 'income'), expense: sum(txOn(k), 'expense') }));
+  const max = Math.max(1, ...rows.flatMap(r => [r.income, r.expense]));
+  return `<div class="chart-legend"><span><i class="legend-dot income"></i>Income</span><span><i class="legend-dot expense"></i>Expense</span></div><div class="cashflow-chart" role="img" aria-label="Income and expenses for the last ${days} days">${rows.map(r => `<div class="chart-day" title="${esc(fmtDay(r.key))} · Income ${esc(money(r.income))} · Expense ${esc(money(r.expense))}"><div class="chart-pair"><i class="chart-bar income" style="height:${Math.max(r.income ? 3 : 0, r.income / max * 100)}%"></i><i class="chart-bar expense" style="height:${Math.max(r.expense ? 3 : 0, r.expense / max * 100)}%"></i></div><small>${esc(r.label)}</small></div>`).join('')}</div>`;
+}
+function categoryDonut(list) {
+  const cats = byCategory(list), total = cats.reduce((n, x) => n + x[1], 0);
+  if (!total) return `<div class="chart-empty">No expenses recorded for this period yet.</div>`;
+  const palette = ['#6658e8','#1ca77a','#e59b43','#df626b','#3995c8','#9b6bd3','#6b879e','#c47c55'];
+  let cursor = 0;
+  const stops = cats.map(([name, value], i) => { const start = cursor; cursor += value / total * 100; return `${palette[i % palette.length]} ${start}% ${cursor}%`; });
+  return `<div class="donut-layout"><div class="donut" style="background:conic-gradient(${stops.join(',')})" role="img" aria-label="Expense category distribution"><div><strong>${money(total)}</strong><small>Total spent</small></div></div><div class="donut-legend">${cats.slice(0, 7).map(([name, value], i) => `<div><span><i style="background:${palette[i % palette.length]}"></i>${esc(name)}</span><b>${Math.round(value / total * 100)}%</b></div>`).join('')}${cats.length > 7 ? `<small class="muted">+ ${cats.length - 7} more categories</small>` : ''}</div></div>`;
+}
+function monthlyMetrics(month) {
+  const tx = state.transactions.filter(t => t.date.slice(0, 7) === month);
+  const income = sum(tx, 'income'), expense = sum(tx, 'expense');
+  return { tx, income, expense, net: income - expense, savingsRate: income > 0 ? Math.round((income - expense) / income * 100) : null };
+}
 function progress() {
   const t0 = today(), done = doneOn(t0).length, left = incomplete().filter(t => !t.due || t.due <= t0).length, total = done + left;
   return { done, left, total, pct: total ? Math.round(done / total * 100) : 0 };
@@ -202,13 +222,14 @@ function dashboard() {
   const t0 = today(), inc = incomplete(), over = inc.filter(t => t.due && t.due < t0), dueNow = inc.filter(t => !t.due || t.due <= t0).sort(taskSort);
   const pr = progress(), sT = spentOn(t0), sY = spentOn(yesterday()), lim = state.settings.dailyLimit, max = Math.max(sT, sY, 1);
   const delta = sY ? Math.round((sT / sY - 1) * 100) : null;
-  return head(greeting() + '.', 'Your day at a glance — just today and yesterday.', `<button class="secondary-btn" data-act="go" data-page="finance">＋ Spending</button><button class="primary-btn" data-act="go" data-page="todo">＋ Task</button>`)
+  return head(greeting() + '.', 'Your day at a glance — tasks, cash flow and useful trends.', `<button class="secondary-btn" data-act="go" data-page="finance">＋ Spending</button><button class="primary-btn" data-act="go" data-page="todo">＋ Task</button>`)
   + `<div class="grid stats-grid">
     ${stat('Due now', dueNow.length, over.length ? `${over.length} overdue` : 'Nothing overdue', over.length ? 'warn' : '')}
     ${stat('Done today', pr.done, `${doneOn(yesterday()).length} done yesterday`, 'good')}
     ${stat('Spent today', money(sT), delta === null ? 'No spending yesterday' : `${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)}% vs yesterday`, lim && sT > lim ? 'bad' : '')}
     ${stat('Income today', money(sum(txOn(t0), 'income')), `Net ${money(sum(txOn(t0), 'income') - sT)}`)}</div>
   <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => t.type === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => t.type === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => t.type === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
+  <div class="grid analytics-grid"><section class="panel chart-panel"><div class="panel-head"><div><div class="panel-title">14-day cash flow</div><small class="muted">Daily income compared with expenses</small></div><button class="link-btn" data-act="go" data-page="finance">Finance →</button></div>${cashflowChart(14)}</section><section class="panel chart-panel"><div class="panel-title">This month · expense mix</div><small class="muted">Where your money is going</small>${categoryDonut(state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)))}</section></div>
   <div class="grid dash-grid"><div>
     <section class="panel"><div class="panel-head"><div class="panel-title">Today’s priorities</div><button class="link-btn" data-act="go" data-page="todo">Open Todo →</button></div>
       ${dueNow.length ? dueNow.slice(0, 6).map(taskRow).join('') + (dueNow.length > 6 ? `<p class="more">+ ${dueNow.length - 6} more in Todo</p>` : '') : empty('✓', 'Nothing due', 'Add a task above, or enjoy the clear list.')}</section>
@@ -252,9 +273,10 @@ function financePage() {
   const cmp = `vs previous day ${money(other)}`;
   return head('Finance', `Transactions · ${fmtDay(k)}`, '')
   + `<div class="toolbar">${pager('fin', day)}<form id="limit-form" class="limit-form"><label>Daily limit <input class="field sm" name="limit" type="number" min="0" step="1" value="${lim || ''}" placeholder="off"></label><button class="secondary-btn compact" type="submit">Set</button></form></div>`
-  + `<section class="panel export-panel"><div class="panel-head"><div><div class="panel-title">Monthly data export</div><small class="muted">Download this month’s finance and task records as an Excel-friendly CSV report.</small></div></div><div class="export-controls"><label>Month <input class="field" type="month" id="export-month" value="${esc(k.slice(0, 7))}"></label><button class="secondary-btn" type="button" data-act="export-month">⬇ Export month data</button></div></section>`
-  + `<div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>
-  ${lim > 0 && k === today() ? `<section class="panel"><div class="limit"><div class="bar ${spent > lim ? 'over' : ''}"><i style="width:${Math.min(100, spent / lim * 100)}%"></i></div><small>${money(spent)} of ${money(lim)} daily limit${spent > lim ? ' — exceeded' : ` — ${money(lim - spent)} left`}</small></div></section>` : ''}
+  + `<section class="panel export-panel"><div class="panel-head"><div><div class="panel-title">Monthly data export</div><small class="muted">Download this month’s income and expense transactions as an Excel-friendly CSV report.</small></div></div><div class="export-controls"><label>Month <input class="field" type="month" id="export-month" value="${esc(k.slice(0, 7))}"></label><button class="secondary-btn" type="button" data-act="export-month">⬇ Export month data</button></div></section>`
+  + `<div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>`
+  + (() => { const month = k.slice(0, 7), m = monthlyMetrics(month); return `<section class="panel chart-panel finance-analytics"><div class="panel-head"><div><div class="panel-title">${esc(month)} · monthly analytics</div><small class="muted">Based on all transactions recorded in this month</small></div><span class="analytics-pill">${m.tx.length} transactions</span></div><div class="grid stats-grid three mini-stats">${stat('Month income', money(m.income), 'All income entries', 'good')}${stat('Month expenses', money(m.expense), 'All expense entries')}${stat('Net savings', money(m.net), m.savingsRate === null ? 'Add income to calculate savings rate' : `Savings rate ${m.savingsRate}%`, m.net >= 0 ? 'good' : 'bad')}</div><div class="grid analytics-grid"><div><div class="panel-title">Income vs expenses · last 14 days</div>${cashflowChart(14, k)}</div><div><div class="panel-title">Monthly expense mix</div>${categoryDonut(m.tx)}</div></div></section>`; })()
+  + `${lim > 0 && k === today() ? `<section class="panel"><div class="limit"><div class="bar ${spent > lim ? 'over' : ''}"><i style="width:${Math.min(100, spent / lim * 100)}%"></i></div><small>${money(spent)} of ${money(lim)} daily limit${spent > lim ? ' — exceeded' : ` — ${money(lim - spent)} left`}</small></div></section>` : ''}
   <section class="panel"><form id="tx-form" class="add-form">
     <input class="field" type="date" name="date" value="${esc(k)}" aria-label="Transaction date"><select class="field" name="type" aria-label="Type"><option value="expense">Expense</option><option value="income">Income</option></select>
     <input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="Amount" required style="max-width:130px">
@@ -269,19 +291,25 @@ function financePage() {
 function exportMonthReport(month) {
   if (!/^\d{4}-\d{2}$/.test(month || '')) { toast('Choose a valid month first'); return; }
   const currency = state.settings.currency || 'INR';
-  const transactions = state.transactions.filter(t => String(t.date || '').startsWith(month)).sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
-  const tasks = state.tasks.filter(t => String(t.done ? t.completedAt : t.due || '').startsWith(month)).sort((a, b) => (a.done ? a.completedAt : a.due).localeCompare(b.done ? b.completedAt : b.due));
+  const transactions = state.transactions
+    .filter(t => String(t.date || '').startsWith(month))
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   const income = sum(transactions, 'income'), expense = sum(transactions, 'expense');
   const rows = [
-    ['Record Type', 'Date', 'Title / Description', 'Type', 'Category', 'Amount', 'Currency', 'Status', 'Priority', 'Repeat', 'Notes'],
-    ['SUMMARY', month, 'Total income', 'income', '', income, currency, '', '', '', ''],
-    ['SUMMARY', month, 'Total expenses', 'expense', '', expense, currency, '', '', '', ''],
-    ['SUMMARY', month, 'Net savings', 'net', '', income - expense, currency, '', '', '', ''],
-    ['SUMMARY', month, 'Transaction count', '', '', transactions.length, '', '', '', '', ''],
-    ['SUMMARY', month, 'Task count', '', '', tasks.length, '', '', '', '', ''],
-    ...Object.entries(transactions.reduce((acc, t) => { const key = `${t.type} · ${t.category}`; acc[key] = (acc[key] || 0) + t.amount; return acc; }, {})).map(([category, amount]) => ['CATEGORY TOTAL', month, category, '', category.split(' · ').slice(1).join(' · '), amount, currency, '', '', '', '']),
-    ...transactions.map(t => ['FINANCE', t.date, t.note || t.category, t.type, t.category, t.amount, currency, '', '', '', '']),
-    ...tasks.map(t => ['TASK', t.done ? t.completedAt : t.due, t.title, 'todo', t.category, '', '', t.done ? 'Completed' : 'Pending', t.priority, t.repeat || 'None', t.notes || ''])
+    ['Record Type', 'Date', 'Description', 'Transaction Type', 'Category', 'Amount', 'Currency'],
+    ['SUMMARY', month, 'Total income', 'income', '', income, currency],
+    ['SUMMARY', month, 'Total expenses', 'expense', '', expense, currency],
+    ['SUMMARY', month, 'Net savings', 'net', '', income - expense, currency],
+    ['SUMMARY', month, 'Transaction count', '', '', transactions.length, ''],
+    ...Object.entries(transactions.reduce((acc, t) => {
+      const key = `${t.type} · ${t.category}`;
+      acc[key] = (acc[key] || 0) + t.amount;
+      return acc;
+    }, {})).map(([key, amount]) => {
+      const [type, ...categoryParts] = key.split(' · ');
+      return ['CATEGORY TOTAL', month, `${type} · ${categoryParts.join(' · ')}`, type, categoryParts.join(' · '), amount, currency];
+    }),
+    ...transactions.map(t => ['TRANSACTION', t.date, t.note || t.category, t.type, t.category, t.amount, currency])
   ];
   const csvCell = value => {
     let text = String(value ?? '');
@@ -291,9 +319,9 @@ function exportMonthReport(month) {
   const csv = '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob), a = document.createElement('a');
-  a.href = url; a.download = `lifeos-monthly-report-${month}.csv`; document.body.appendChild(a); a.click(); a.remove();
+  a.href = url; a.download = `lifeos-transactions-${month}.csv`; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
-  toast(`Monthly report exported · ${transactions.length} transactions · ${tasks.length} tasks`);
+  toast(`Monthly transaction export · ${transactions.length} transactions`);
 }
 
 /* ---------- render ---------- */

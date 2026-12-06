@@ -23,19 +23,34 @@ export function nextDue(rep, k) {
   return dkey(d);
 }
 
-/* For every recurring series, make sure the most recent scheduled date (<= today) has an occurrence.
-   Old, unfinished occurrences are never touched, so missed work stays in Due. Returns true if tasks were added. */
+/* Keep missed occurrences visible, catch the series up through today, and always
+   keep one upcoming occurrence scheduled. Completing a recurring task therefore
+   advances the series (e.g. Daily -> tomorrow) without removing overdue copies. */
 export function ensureRecurring(tasks, t0, newId) {
   const groups = {};
   tasks.forEach(t => { if (t.repeat && t.repeat !== 'None' && t.seriesId && t.due) (groups[t.seriesId] ||= []).push(t); });
   let changed = false;
+  const addOccurrence = (template, due) => {
+    if (tasks.some(t => t.seriesId === template.seriesId && t.due === due)) return false;
+    tasks.push({ ...template, id: newId(), due, done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() });
+    return true;
+  };
   for (const sid in groups) {
-    const last = groups[sid].reduce((a, b) => (a.due >= b.due ? a : b));
-    let cur = last.due, guard = 0;
-    while (guard++ < 1000) { const n = nextDue(last.repeat, cur); if (!n || n > t0) break; cur = n; }
-    if (cur !== last.due) {
-      tasks.push({ ...last, id: newId(), due: cur, done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() });
-      changed = true;
+    const series = groups[sid];
+    const template = series.reduce((a, b) => (a.due >= b.due ? a : b));
+    // If a future occurrence already exists, the series is already scheduled ahead.
+    if (template.due > t0) continue;
+    let cur = template.due, guard = 0;
+    while (guard++ < 1000) {
+      const next = nextDue(template.repeat, cur);
+      if (!next) break;
+      if (next > t0) {
+        // Keep the next upcoming occurrence even when an earlier one was missed.
+        changed = addOccurrence(template, next) || changed;
+        break;
+      }
+      changed = addOccurrence(template, next) || changed;
+      cur = next;
     }
   }
   return changed;

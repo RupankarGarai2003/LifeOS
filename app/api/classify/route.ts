@@ -41,7 +41,7 @@ Reply with ONLY a JSON object, no prose, no code fences:
 Rules: kind "expense"/"income" only when money was actually spent/received (past tense or an explicit amount); reminders and plans are "todo", even if they mention money.
 "title" is a short clean description without the amount, date or recurrence words. For todo, category is one of Work, Personal, Health, Finance, Learning, Home, Errands, Social.
 For expense, category is one of Food, Groceries, Transport, Bills, Housing, Shopping, Health, Entertainment, Education, Personal care, Gifts, Other. For income: Salary, Freelance, Bonus, Refund, Gift, Other.
-"due" is the resolved date for todos (default today), or the date of the transaction (only today or yesterday). Currency is INR unless stated.`;
+"due" is the resolved date for todos (default today), or the date of the transaction (any past date up to today; never in the future). Currency is INR unless stated.`;
 
   try {
     const r = await fetch("https://api.anthropic.com/v1/messages", {

@@ -1,13 +1,48 @@
 /* LIFEOS logic: dates, recurrence and the on-device smart classifier (pure functions, no DOM). */
 const p2 = n => String(n).padStart(2, '0');
 export const dkey = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-export const toDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+export const toDate = k => { const [y, m, d] = String(k || '').split('-').map(Number); return new Date(y, m - 1, d, 12); };
+export const isValidDateKey = k => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(k || ''))) return false; const d = toDate(k); return Number.isFinite(d.getTime()) && dkey(d) === k; };
 export const addDays = (k, n) => { const d = toDate(k); d.setDate(d.getDate() + n); return dkey(d); };
 export const todayKey = () => dkey(new Date());
 
 export const TODO_CATEGORIES = ['Work', 'Personal', 'Health', 'Finance', 'Learning', 'Home', 'Errands', 'Social'];
-export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transportaion', 'Bills', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
-export const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Essentials', 'Other'];
+export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transport', 'Bills', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
+
+// Normalize historical and alternate spellings so budgets always match transactions.
+export function canonicalExpenseCategory(value) {
+  const raw = String(value ?? '').trim();
+  const key = raw.toLowerCase().replace(/[^a-z]/g, '');
+  const aliases = {
+    transport: 'Transport', transportation: 'Transport', transportaion: 'Transport', transportion: 'Transport',
+    grocery: 'Groceries', groceries: 'Groceries', personalcare: 'Personal care', personalhygiene: 'Personal care',
+    utility: 'Bills', utilities: 'Bills', bill: 'Bills', medical: 'Health', dining: 'Food'
+  };
+  if (aliases[key]) return aliases[key];
+  return EXPENSE_CATEGORIES.find(category => category.toLowerCase().replace(/[^a-z]/g, '') === key) || (raw || 'Other');
+}
+export function canonicalIncomeCategory(value) {
+  const raw = String(value ?? '').trim();
+  const key = raw.toLowerCase().replace(/[^a-z]/g, '');
+  const aliases = { paycheck: 'Salary', wages: 'Salary', cashbacks: 'Refund', cashback: 'Refund', reimbursement: 'Refund', freelanceincome: 'Freelance' };
+  if (aliases[key]) return aliases[key];
+  return INCOME_CATEGORIES.find(category => category.toLowerCase().replace(/[^a-z]/g, '') === key) || (raw || 'Other');
+}
+export function canonicalTodoCategory(value) {
+  const raw = String(value ?? '').trim();
+  const key = raw.toLowerCase().replace(/[^a-z]/g, '');
+  const aliases = { job: 'Work', office: 'Work', study: 'Learning', studies: 'Learning', household: 'Home', chores: 'Home', healthfitness: 'Health', personalfinance: 'Finance', shopping: 'Errands' };
+  if (aliases[key]) return aliases[key];
+  return TODO_CATEGORIES.find(category => category.toLowerCase().replace(/[^a-z]/g, '') === key) || (raw || 'Personal');
+}
+export function canonicalTransactionType(value) {
+  const key = String(value ?? '').trim().toLowerCase();
+  if (['income', 'credit', 'earning', 'deposit', 'inflow'].includes(key)) return 'income';
+  if (['expense', 'debit', 'spend', 'spending', 'payment', 'outflow'].includes(key)) return 'expense';
+  return null;
+}
+
+export const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Gift', 'Other'];
 export const REPEATS = ['None', 'Daily', 'Weekdays', 'Weekly', 'Monthly'];
 
 /* ---------- recurrence ---------- */
@@ -103,7 +138,7 @@ const pick = (map, text, fallback) => { for (const [cat, re] of map) if (re.test
 const EXPENSE_MAP = [
   ['Groceries', /(grocer|vegetable|fruits?\b|milk|supermarket|bigbasket|blinkit|zepto|kirana|eggs)/i],
   ['Food', /(lunch|dinner|breakfast|snack|coffee|\btea\b|chai|restaurant|cafe|pizza|burger|biryani|swiggy|zomato|meal|food|ice ?cream|juice|momo|dessert)/i],
-  ['Transportaion', /(uber|\bola\b|rapido|\bauto\b|\bcab\b|taxi|metro|\bbus\b|train|petrol|diesel|fuel|fare|parking|toll|flight|ticket)/i],
+  ['Transport', /(uber|\bola\b|rapido|\bauto\b|\bcab\b|taxi|metro|\bbus\b|train|petrol|diesel|fuel|fare|parking|toll|flight|ticket)/i],
   ['Entertainment', /(movie|netflix|spotify|game|concert|party|prime|hotstar|bookmyshow|subscription|outing)/i],
   ['Health', /(doctor|medicine|pharmacy|hospital|clinic|gym|medical|dentist|lab test|checkup)/i],
   ['Education', /(course|\bbook|tuition|school|college|exam|udemy|stationery|coaching)/i],

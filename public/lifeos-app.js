@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS } from '/lifeos-logic.js';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS, canonicalExpenseCategory, canonicalIncomeCategory, canonicalTodoCategory, canonicalTransactionType, isValidDateKey } from '/lifeos-logic.js';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -31,26 +31,58 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good 
 const seed = () => ({ version: 2, settings: { theme: 'light', currency: 'INR', dailyLimit: 0 }, tasks: [], transactions: [] });
 function normalize(x) {
   const base = seed();
-  if (!x || typeof x !== 'object') return base;
-  const tasks = (Array.isArray(x.tasks) ? x.tasks : []).map(t => {
-    const repeat = REPEATS.includes(t.repeat) ? t.repeat : 'None';
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return base;
+  const normalizeRepeat = value => {
+    const key = String(value ?? '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+    return ({ none: 'None', norepeat: 'None', daily: 'Daily', everyday: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly', monthly: 'Monthly' })[key] || 'None';
+  };
+  const normalizePriority = value => ({ high: 'High', medium: 'Medium', normal: 'Medium', low: 'Low' })[String(value ?? '').trim().toLowerCase()] || 'Medium';
+  const tasks = (Array.isArray(x.tasks) ? x.tasks : []).filter(t => t && typeof t === 'object').map(t => {
+    const repeat = normalizeRepeat(t.repeat);
+    const due = isValidDateKey(t.due) ? t.due : '';
+    const status = String(t.status ?? '').trim().toLowerCase();
+    const done = typeof t.done === 'boolean' ? t.done : ['done', 'complete', 'completed'].includes(status);
+    const completedAt = isValidDateKey(t.completedAt) ? t.completedAt : (done ? due : '');
     return {
-      id: t.id || uid(), title: String(t.title || 'Untitled'), due: /^\d{4}-\d\d-\d\d$/.test(t.due || '') ? t.due : '',
-      priority: ['High', 'Medium', 'Low'].includes(t.priority) ? t.priority : 'Medium', category: t.category || 'Personal',
-      repeat, seriesId: repeat !== 'None' ? (t.seriesId || uid()) : '', notes: t.notes || '',
-      done: typeof t.done === 'boolean' ? t.done : t.status === 'Done', completedAt: t.completedAt || '', completedTs: t.completedTs || '', createdAt: t.createdAt || ''
+      id: String(t.id || uid()), title: String(t.title || 'Untitled').slice(0, 140), due,
+      priority: normalizePriority(t.priority), category: canonicalTodoCategory(t.category),
+      repeat, seriesId: repeat !== 'None' ? String(t.seriesId || uid()) : '', notes: String(t.notes || ''),
+      done, completedAt, completedTs: String(t.completedTs || ''), createdAt: String(t.createdAt || '')
     };
   });
-  const transactions = (Array.isArray(x.transactions) ? x.transactions : []).filter(t => t && ['income', 'expense'].includes(t.type) && Number(t.amount) > 0 && t.date)
-    .map(t => ({ id: t.id || uid(), type: t.type, amount: Number(t.amount), category: t.category || 'Other', date: t.date, note: t.note || '', createdAt: t.createdAt || '' }));
+  const transactions = (Array.isArray(x.transactions) ? x.transactions : []).filter(t => t && typeof t === 'object').map(t => {
+    const type = canonicalTransactionType(t.type), amount = Number(t.amount);
+    if (!type || !Number.isFinite(amount) || amount <= 0 || !isValidDateKey(t.date)) return null;
+    const rawCategory = String(t.category || 'Other');
+    return { id: String(t.id || uid()), type, amount, category: type === 'expense' ? canonicalExpenseCategory(rawCategory) : canonicalIncomeCategory(rawCategory), date: t.date, note: String(t.note || ''), createdAt: String(t.createdAt || '') };
+  }).filter(Boolean);
+
   const monthlyBudgets = {};
-  const rawBudgets = x.settings?.monthlyBudgets && typeof x.settings.monthlyBudgets === 'object' ? x.settings.monthlyBudgets : {};
+  const rawBudgets = x.settings?.monthlyBudgets && typeof x.settings.monthlyBudgets === 'object' && !Array.isArray(x.settings.monthlyBudgets) ? x.settings.monthlyBudgets : {};
   Object.entries(rawBudgets).forEach(([month, entries]) => {
-    if (!/^\d{4}-\d{2}$/.test(month) || !entries || typeof entries !== 'object') return;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !entries || typeof entries !== 'object' || Array.isArray(entries)) return;
     monthlyBudgets[month] = {};
-    Object.entries(entries).forEach(([category, amount]) => { const value = Number(amount); if (category && Number.isFinite(value) && value > 0) monthlyBudgets[month][category] = value; });
+    Object.entries(entries).forEach(([category, rawAmount]) => {
+      const value = Number(rawAmount && typeof rawAmount === 'object' ? rawAmount.limit : rawAmount), canonical = canonicalExpenseCategory(category);
+      if (!Number.isFinite(value) || value <= 0) return;
+      monthlyBudgets[month][canonical] = Math.max(monthlyBudgets[month][canonical] || 0, value);
+    });
   });
-  return { version: 2, settings: { ...base.settings, ...(x.settings || {}), theme: x.settings?.theme === 'dark' ? 'dark' : 'light', dailyLimit: Number(x.settings?.dailyLimit) || 0, monthlyBudgets }, tasks, transactions };
+  // Import legacy un-dated budget arrays into the current month, merging rather
+  // than skipping them when a newer monthly budget map already has other categories.
+  const currentMonth = today().slice(0, 7);
+  if (Array.isArray(x.budgets)) {
+    monthlyBudgets[currentMonth] ||= {};
+    x.budgets.forEach(item => {
+      const category = canonicalExpenseCategory(item?.category), value = Number(item?.limit ?? item?.amount);
+      if (Number.isFinite(value) && value > 0) monthlyBudgets[currentMonth][category] = Math.max(monthlyBudgets[currentMonth][category] || 0, value);
+    });
+    if (!Object.keys(monthlyBudgets[currentMonth]).length) delete monthlyBudgets[currentMonth];
+  }
+  let currency = String(x.settings?.currency || base.settings.currency).toUpperCase();
+  try { new Intl.NumberFormat('en-IN', { style: 'currency', currency }); } catch { currency = 'INR'; }
+  const dailyLimit = Number(x.settings?.dailyLimit);
+  return { version: 2, settings: { ...base.settings, ...(x.settings || {}), currency, theme: x.settings?.theme === 'dark' ? 'dark' : 'light', dailyLimit: Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 0, monthlyBudgets }, tasks, transactions };
 }
 function load() {
   try {
@@ -84,10 +116,10 @@ const incomplete = () => state.tasks.filter(t => !t.done);
 const taskSort = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) || a.title.localeCompare(b.title);
 const doneOn = k => state.tasks.filter(t => t.done && t.completedAt === k).sort((a, b) => (b.completedTs || '').localeCompare(a.completedTs || ''));
 const txOn = k => state.transactions.filter(t => t.date === k).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-const sum = (list, type) => list.filter(t => t.type === type).reduce((n, t) => n + t.amount, 0);
+const sum = (list, type) => list.filter(t => canonicalTransactionType(t.type) === type).reduce((n, t) => n + Number(t.amount || 0), 0);
 const spentOn = k => sum(txOn(k), 'expense');
 function byCategory(list) {
-  const m = {}; list.filter(t => t.type === 'expense').forEach(t => { m[t.category] = (m[t.category] || 0) + t.amount; });
+  const m = {}; list.filter(t => canonicalTransactionType(t.type) === 'expense').forEach(t => { const category = canonicalExpenseCategory(t.category); m[category] = (m[category] || 0) + Number(t.amount || 0); });
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
 }
 
@@ -119,8 +151,9 @@ function progress() {
 async function aiClassify(text) {
   const local = localClassify(text, today());
   if (!currentUser || aiServerOff) return local;
+  let timer;
   try {
-    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 7000);
+    const ctrl = new AbortController(); timer = setTimeout(() => ctrl.abort(), 7000);
     const token = await currentUser.getIdToken();
     const res = await fetch('/api/classify', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ text, today: today(), weekday: new Date().toLocaleDateString('en-US', { weekday: 'long' }) }) });
     clearTimeout(timer);
@@ -129,20 +162,27 @@ async function aiClassify(text) {
     if (['todo', 'expense', 'income'].includes(r.kind)) out.kind = r.kind; else return local;
     if (typeof r.title === 'string' && r.title.trim()) { out.todoTitle = r.title.trim().slice(0, 140); out.txNote = out.todoTitle; }
     if (Number(r.amount) > 0) out.amount = Number(r.amount);
-    if (typeof r.category === 'string' && r.category.trim()) { out.category = out.txCategory = r.category.trim().slice(0, 30); }
-    if (/^\d{4}-\d\d-\d\d$/.test(r.due || '')) out.due = r.due;
+    if (typeof r.category === 'string' && r.category.trim()) {
+      if (out.kind === 'todo' && TODO_CATEGORIES.includes(r.category.trim())) out.category = r.category.trim();
+      else if (out.kind === 'expense' && EXPENSE_CATEGORIES.includes(canonicalExpenseCategory(r.category))) out.txCategory = canonicalExpenseCategory(r.category);
+      else if (out.kind === 'income' && INCOME_CATEGORIES.includes(canonicalIncomeCategory(r.category))) out.txCategory = canonicalIncomeCategory(r.category);
+    }
+    if (isValidDateKey(r.due)) out.due = r.due;
     if (REPEATS.includes(r.repeat)) out.repeat = r.repeat;
     if (['High', 'Medium', 'Low'].includes(r.priority)) out.priority = r.priority;
     return out;
-  } catch (e) { return local; }
+  } catch (e) { clearTimeout(timer); return local; }
 }
 function makeTask(o) {
   const repeat = REPEATS.includes(o.repeat) ? o.repeat : 'None';
-  return { id: uid(), title: o.title, due: o.due || today(), priority: o.priority || 'Medium', category: o.category || 'Personal', repeat, seriesId: repeat !== 'None' ? uid() : '', notes: o.notes || '', done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() };
+  return { id: uid(), title: String(o.title || 'Untitled').trim().slice(0, 140), due: isValidDateKey(o.due) ? o.due : today(), priority: ['High', 'Medium', 'Low'].includes(o.priority) ? o.priority : 'Medium', category: canonicalTodoCategory(o.category), repeat, seriesId: repeat !== 'None' ? uid() : '', notes: o.notes || '', done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() };
 }
 function makeTx(o) {
-  const date = /^\d{4}-\d\d-\d\d$/.test(o.date || '') ? o.date : today();
-  return { id: uid(), type: o.type, amount: Number(o.amount), category: o.category || 'Other', date, note: o.note || '', createdAt: new Date().toISOString() };
+  const type = canonicalTransactionType(o.type), amount = Number(o.amount);
+  if (!type || !Number.isFinite(amount) || amount <= 0) throw new Error('Invalid transaction type or amount');
+  const date = isValidDateKey(o.date) ? o.date : today();
+  const category = type === 'expense' ? canonicalExpenseCategory(o.category) : canonicalIncomeCategory(o.category);
+  return { id: uid(), type, amount, category, date, note: o.note || '', createdAt: new Date().toISOString() };
 }
 /* route a free-text entry into Todo or Finance */
 function applySmart(r, raw, force) {
@@ -317,8 +357,17 @@ function todoPage() {
 
 /* ---------- Monthly category budgets ---------- */
 function monthlyBudgetPanel(month, transactions) {
-  const budgets = state.settings.monthlyBudgets?.[month] || {};
-  const spentByCategory = Object.fromEntries(byCategory(transactions));
+  const rawBudgets = state.settings.monthlyBudgets?.[month] || {};
+  const budgets = {};
+  Object.entries(rawBudgets).forEach(([category, amount]) => {
+    const canonical = canonicalExpenseCategory(category), value = Number(amount) || 0;
+    budgets[canonical] = Math.max(budgets[canonical] || 0, value);
+  });
+  const spentByCategory = {};
+  byCategory(transactions).forEach(([category, amount]) => {
+    const canonical = canonicalExpenseCategory(category);
+    spentByCategory[canonical] = (spentByCategory[canonical] || 0) + amount;
+  });
   const rows = Object.entries(budgets).sort((a, b) => a[0].localeCompare(b[0]));
   const totalBudget = rows.reduce((n, [, amount]) => n + amount, 0);
   const totalSpent = rows.reduce((n, [category]) => n + (spentByCategory[category] || 0), 0);
@@ -349,7 +398,7 @@ function financePage() {
 
 /* ---------- monthly report export ---------- */
 function exportMonthReport(month) {
-  if (!/^\d{4}-\d{2}$/.test(month || '')) { toast('Choose a valid month first'); return; }
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) { toast('Choose a valid month first'); return; }
   const currency = state.settings.currency || 'INR';
   const transactions = state.transactions
     .filter(t => String(t.date || '').startsWith(month))
@@ -362,7 +411,8 @@ function exportMonthReport(month) {
     ['SUMMARY', month, 'Net savings', 'net', '', income - expense, currency],
     ['SUMMARY', month, 'Transaction count', '', '', transactions.length, ''],
     ...Object.entries(transactions.reduce((acc, t) => {
-      const key = `${t.type} · ${t.category}`;
+      const category = t.type === 'expense' ? canonicalExpenseCategory(t.category) : canonicalIncomeCategory(t.category);
+      const key = `${t.type} · ${category}`;
       acc[key] = (acc[key] || 0) + t.amount;
       return acc;
     }, {})).map(([key, amount]) => {
@@ -419,7 +469,7 @@ function addTxModal() {
     <div class="row2"><label>Type<select class="field" name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Date<input class="field" type="date" name="date" value="${esc(date)}" required></label></div>
     <label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required></label>
     <label>Description<input class="field" name="note" placeholder="What was this transaction for?"></label>
-    <label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${opts([...new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES])])}</select></label>
+    <label>Category<select class="field" name="category" id="tx-category"><option value="">Auto (AI)</option>${opts(EXPENSE_CATEGORIES)}</select></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add transaction</button></div></form>`);
 }
 
@@ -497,7 +547,7 @@ document.addEventListener('click', e => {
   else if (a === 'select-page') { const visible = currentVisibleTaskIds(); visible.forEach(id => el.checked ? ui.selectedTaskIds.add(id) : ui.selectedTaskIds.delete(id)); render(); }
   else if (a === 'delete-selected') deleteSelectedTasks();
   else if (a === 'export-month') exportMonthReport($('#export-month')?.value);
-  else if (a === 'delete-budget') { const month = el.dataset.month, category = el.dataset.category; if (state.settings.monthlyBudgets?.[month]?.[category] && confirm(`Remove the ${category} budget for ${month}?`)) { delete state.settings.monthlyBudgets[month][category]; if (!Object.keys(state.settings.monthlyBudgets[month]).length) delete state.settings.monthlyBudgets[month]; save(); render(); toast(`${category} budget removed`); } }
+  else if (a === 'delete-budget') { const month = el.dataset.month, category = canonicalExpenseCategory(el.dataset.category); if (state.settings.monthlyBudgets?.[month]?.[category] && confirm(`Remove the ${category} budget for ${month}?`)) { delete state.settings.monthlyBudgets[month][category]; if (!Object.keys(state.settings.monthlyBudgets[month]).length) delete state.settings.monthlyBudgets[month]; save(); render(); toast(`${category} budget removed`); } }
   else if (a === 'analyze-data') analyzePersonalData(el);
   else if (a === 'pager') { ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.dataset.day; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render(); }
   else if (a === 'edit-task') editTaskModal(el.dataset.id);
@@ -509,6 +559,8 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => { const el = e.target.closest('[data-act="toggle"]'); if (el) toggleTask(el.dataset.id, el.checked); });
 document.addEventListener('change', e => { const el = e.target.closest('[data-act="select-task"]'); if (!el) return; el.checked ? ui.selectedTaskIds.add(el.dataset.id) : ui.selectedTaskIds.delete(el.dataset.id); render(); });
 document.addEventListener('change', e => {
+  const typeSelect = e.target.closest('#tx-form [name="type"]');
+  if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">Auto (AI)</option>' + (typeSelect.value === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''); return; }
   const el = e.target.closest('.date-pager'); if (!el || !/^\d{4}-\d\d-\d\d$/.test(el.value)) return;
   ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
 });
@@ -532,18 +584,19 @@ document.addEventListener('submit', async e => {
     closeModal(); commit(); toast('Task added to Due', { undo: true });
   } else if (f.id === 'tx-form') {
     ui.finPage = 1;
-    const note = String(fd.get('note') || '').trim(), type = fd.get('type'), amount = Number(fd.get('amount'));
+    const note = String(fd.get('note') || '').trim(), type = canonicalTransactionType(fd.get('type')), amount = Number(fd.get('amount')), date = fd.get('date');
+    if (!type || !Number.isFinite(amount) || amount <= 0 || !isValidDateKey(date)) { toast('Enter a valid transaction type, amount and date'); return; }
     let category = fd.get('category');
-    if (type === 'income' && !category) category = 'Other';
-    if (!category) category = note ? (await aiClassify(`${note} ${amount}`)).txCategory : 'Other';
+    if (type === 'income') category = category ? canonicalIncomeCategory(category) : 'Other';
+    else category = category ? canonicalExpenseCategory(category) : (note ? canonicalExpenseCategory((await aiClassify(`${note} ${amount}`)).txCategory) : 'Other');
     snapshot();
-    state.transactions.push(makeTx({ type, amount, category, note, date: fd.get('date') || dayKey(ui.finDay) }));
+    state.transactions.push(makeTx({ type, amount, category, note, date }));
     closeModal(); commit(); toast(`${type === 'income' ? 'Income' : 'Expense'} added · ${category}`, { undo: true });
   } else if (f.id === 'limit-form') {
     state.settings.dailyLimit = Math.max(0, Number(fd.get('limit')) || 0); save(); render();
     toast(state.settings.dailyLimit ? `Daily limit set to ${money(state.settings.dailyLimit)}` : 'Daily limit turned off');
   } else if (f.id === 'budget-form') {
-    const month = ui.finDay.slice(0, 7), category = String(fd.get('category') || ''), amount = Number(fd.get('amount'));
+    const month = ui.finDay.slice(0, 7), category = canonicalExpenseCategory(fd.get('category')), amount = Number(fd.get('amount'));
     if (!category || !Number.isFinite(amount) || amount <= 0) { toast('Enter a valid monthly budget'); return; }
     if (!state.settings.monthlyBudgets) state.settings.monthlyBudgets = {};
     if (!state.settings.monthlyBudgets[month]) state.settings.monthlyBudgets[month] = {};
@@ -552,7 +605,7 @@ document.addEventListener('submit', async e => {
     const t = state.tasks.find(x => x.id === f.dataset.id); if (!t) return closeModal();
     snapshot();
     const repeat = fd.get('repeat');
-    Object.assign(t, { title: String(fd.get('title')).trim() || t.title, due: fd.get('due') || '', priority: fd.get('priority'), category: fd.get('category'), notes: String(fd.get('notes') || '').trim() });
+    Object.assign(t, { title: String(fd.get('title')).trim() || t.title, due: isValidDateKey(fd.get('due')) ? fd.get('due') : '', priority: ['High', 'Medium', 'Low'].includes(fd.get('priority')) ? fd.get('priority') : 'Medium', category: canonicalTodoCategory(fd.get('category')), notes: String(fd.get('notes') || '').trim() });
     if (repeat !== t.repeat) {
       if (repeat === 'None') { state.tasks.forEach(x => { if (x.seriesId && x.seriesId === t.seriesId) { x.repeat = 'None'; x.seriesId = ''; } }); t.repeat = 'None'; t.seriesId = ''; }
       else { const sid = t.seriesId || uid(); state.tasks.forEach(x => { if (x.seriesId === sid) x.repeat = repeat; }); t.repeat = repeat; t.seriesId = sid; if (!t.due) t.due = today(); }
@@ -560,7 +613,9 @@ document.addEventListener('submit', async e => {
     closeModal(); commit(); toast('Task updated', { undo: true });
   } else if (f.id === 'edit-tx-form') {
     const t = state.transactions.find(x => x.id === f.dataset.id); if (!t) return closeModal();
-    snapshot(); Object.assign(t, { amount: Number(fd.get('amount')), category: fd.get('category'), note: String(fd.get('note') || '').trim(), date: fd.get('date') });
+    const amount = Number(fd.get('amount')), date = fd.get('date');
+    if (!Number.isFinite(amount) || amount <= 0 || !isValidDateKey(date)) { toast('Enter a valid amount and date'); return; }
+    snapshot(); Object.assign(t, { amount, category: t.type === 'expense' ? canonicalExpenseCategory(fd.get('category')) : canonicalIncomeCategory(fd.get('category')), note: String(fd.get('note') || '').trim(), date });
     closeModal(); commit(); toast('Transaction updated', { undo: true });
   }
 });

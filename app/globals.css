@@ -141,3 +141,21 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 /* Quick-create actions in the sticky top bar */
 .top-add-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}.top-add-actions button{white-space:nowrap}
 @media(max-width:760px){.top-add-actions{order:2;margin-left:auto}.smart-bar{order:3;flex-basis:100%}}
+
+/* Refreshed transaction-first layout */
+.content{max-width:none;width:100%;padding-top:20px}
+.panel{margin-bottom:14px}
+.recent-transactions{margin:0 0 16px;overflow:hidden}
+.recent-transactions .panel-head,.finance-transactions .panel-head{padding-bottom:8px;margin-bottom:4px}
+.recent-transactions .tx-row{padding:10px 4px}
+.finance-transactions{margin:0 0 16px}
+.finance-transactions .empty{padding:22px 12px}
+.finance-analytics{margin-top:0}
+.export-panel{margin:0 0 16px;padding:16px 18px}
+.export-panel .panel-head{margin-bottom:0}
+.export-controls{margin-top:8px}
+.stats-grid{gap:12px;margin-bottom:12px}
+.analytics-grid{gap:12px;margin-bottom:12px}
+.dash-grid{gap:12px}
+.dash-grid>.panel,.dash-grid>div>.panel{margin-bottom:12px}
+@media(max-width:760px){.content{padding:14px 12px 24px}.panel{padding:14px}.stats-grid{gap:10px}.recent-transactions .panel-head{align-items:flex-start}}

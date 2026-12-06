@@ -7,7 +7,7 @@ export const todayKey = () => dkey(new Date());
 
 export const TODO_CATEGORIES = ['Work', 'Personal', 'Health', 'Finance', 'Learning', 'Home', 'Errands', 'Social'];
 export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transportaion', 'Bills', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
-export const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Gift', 'Other'];
+export const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Essentials', 'Other'];
 export const REPEATS = ['None', 'Daily', 'Weekdays', 'Weekly', 'Monthly'];
 
 /* ---------- recurrence ---------- */

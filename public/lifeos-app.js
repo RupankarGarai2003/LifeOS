@@ -53,7 +53,8 @@ function load() {
   return seed();
 }
 let state = load();
-let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), lastDay: today() };
+let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), lastDay: today() };
+const PAGE_SIZE = 10;
 let currentUser = null, cloudTimer = null, cloudUnsub = null, authMode = 'signin', applyingCloud = false, lastSynced = '', pendingRemoteRender = false;
 let lastSnapshot = null, aiServerOff = false;
 
@@ -113,8 +114,7 @@ function makeTask(o) {
   return { id: uid(), title: o.title, due: o.due || today(), priority: o.priority || 'Medium', category: o.category || 'Personal', repeat, seriesId: repeat !== 'None' ? uid() : '', notes: o.notes || '', done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() };
 }
 function makeTx(o) {
-  let date = o.date || today();
-  if (date !== today() && date !== yesterday()) date = today();   /* Finance only keeps today & yesterday in view */
+  const date = /^\d{4}-\d\d-\d\d$/.test(o.date || '') ? o.date : today();
   return { id: uid(), type: o.type, amount: Number(o.amount), category: o.category || 'Other', date, note: o.note || '', createdAt: new Date().toISOString() };
 }
 /* route a free-text entry into Todo or Finance */
@@ -129,6 +129,7 @@ function applySmart(r, raw, force) {
   } else {
     if (!(r.amount > 0)) { lastSnapshot = null; toast('Couldn’t find an amount — try “spent 250 on lunch”'); return; }
     const type = kind === 'income' ? 'income' : 'expense';
+    ui.finPage = 1;
     state.transactions.push(makeTx({ type, amount: r.amount, category: type === 'income' ? (r.kind === 'income' ? r.txCategory : 'Other') : (r.kind === 'expense' ? r.txCategory : localClassify(raw).txCategory), note: r.txNote, date: r.due || today() }));
     commit();
     toast(`Added to Finance · ${type === 'income' ? '+' : '−'}${money(r.amount)} · ${state.transactions.at(-1).category}`, { undo: true, alt: { label: 'Make it a task', run: () => { undo(); applySmart(r, raw, 'todo'); } } });
@@ -161,9 +162,15 @@ function pager(scope, day) {
     ${!isToday ? `<button class="pg-arrow" data-act="pager" data-scope="${scope}" data-day="${today()}">Today</button>` : ''}
   </div>`;
 }
-function taskRow(t) {
+function listPagination(scope, page, total) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const current = Math.min(Math.max(1, page), pages);
+  const start = total ? (current - 1) * PAGE_SIZE + 1 : 0, end = Math.min(current * PAGE_SIZE, total);
+  return `<div class="list-pagination"><small>Showing ${start}–${end} of ${total}</small><div class="page-buttons"><button class="secondary-btn compact" data-act="list-page" data-scope="${scope}" data-page="${current - 1}" ${current <= 1 ? 'disabled' : ''}>Previous</button><span>Page ${current} of ${pages}</span><button class="secondary-btn compact" data-act="list-page" data-scope="${scope}" data-page="${current + 1}" ${current >= pages ? 'disabled' : ''}>Next</button></div></div>`;
+}
+function taskRow(t, selectable = false) {
   const over = !t.done && t.due && t.due < today();
-  return `<div class="task-row ${t.done ? 'is-done' : ''}"><input class="task-check" type="checkbox" data-act="toggle" data-id="${t.id}" ${t.done ? 'checked' : ''} aria-label="Mark ${t.done ? 'not done' : 'done'}">
+  return `<div class="task-row ${t.done ? 'is-done' : ''}">${selectable ? `<input class="select-task" type="checkbox" data-act="select-task" data-id="${t.id}" ${ui.selectedTaskIds.has(t.id) ? 'checked' : ''} aria-label="Select ${esc(t.title)}">` : ''}<input class="task-check" type="checkbox" data-act="toggle" data-id="${t.id}" ${t.done ? 'checked' : ''} aria-label="Mark ${t.done ? 'not done' : 'done'}">
     <div class="task-info"><div class="task-name">${esc(t.title)}</div><div class="task-meta"><span class="cat">${esc(t.category)}</span><span class="${over ? 'late' : ''}">${t.done ? '✓ ' + esc(dueLabel(t.completedAt)) : (over ? 'Overdue · ' : '') + esc(dueLabel(t.due))}</span>${t.repeat !== 'None' ? `<span class="rep">↻ ${esc(t.repeat)}</span>` : ''}${t.notes ? `<span title="${esc(t.notes)}">✎ note</span>` : ''}</div></div>
     <span class="priority ${t.priority}">${t.priority}</span>
     <button class="icon-btn" data-act="edit-task" data-id="${t.id}" title="Edit" aria-label="Edit task">✎</button><button class="icon-btn danger" data-act="del-task" data-id="${t.id}" title="Delete" aria-label="Delete task">🗑</button></div>`;
@@ -218,18 +225,15 @@ function dashboard() {
 /* ---------- Todo ---------- */
 function todoPage() {
   const t0 = today(), day = ui.todoDay, k = dayKey(day), inc = incomplete(), doneList = doneOn(k);
-  let body;
-  if (ui.todoTab === 'due') {
-    if (k >= t0) {
-      const overdue = inc.filter(t => t.due && t.due < t0).sort(taskSort), now = inc.filter(t => !t.due || t.due === t0).sort(taskSort), later = inc.filter(t => t.due && t.due > t0).sort(taskSort);
-      body = (overdue.length + now.length + later.length) ? group('Overdue', overdue, 'late') + group('Due today', now) + group('Upcoming', later) : empty('🎉', 'All caught up', 'No incomplete tasks. New ones land here automatically.');
-    } else {
-      const missed = inc.filter(t => t.due === k).sort(taskSort);
-      body = missed.length ? `<p class="hint">Still open from yesterday — these also remain in Today’s list until done.</p>` + missed.map(taskRow).join('') : empty('✓', 'Nothing missed yesterday', 'Everything that was due yesterday got done.');
-    }
-  } else body = doneList.length ? doneList.map(taskRow).join('') : empty('☐', k === t0 ? 'Nothing completed yet today' : `Nothing completed on ${fmtDay(k)}`, 'Tick a task and it moves here instantly.');
+  const all = ui.todoTab === 'due' ? (k >= t0 ? inc.slice().sort(taskSort) : inc.filter(t => t.due === k).sort(taskSort)) : doneList;
+  const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE)); ui.todoPage = Math.min(ui.todoPage, pages);
+  const visible = all.slice((ui.todoPage - 1) * PAGE_SIZE, ui.todoPage * PAGE_SIZE);
+  const visibleIds = new Set(visible.map(t => t.id));
+  const selectedVisible = visible.filter(t => ui.selectedTaskIds.has(t.id)).length;
+  const rows = visible.map(t => taskRow(t, true)).join('');
   const dueCount = k >= t0 ? inc.length : inc.filter(t => t.due === k).length;
-  return head('Todo', 'Due keeps every unfinished task. Done shows what you completed.', '')
+  const bulk = `<div class="bulk-toolbar"><label><input type="checkbox" data-act="select-page" ${visible.length && selectedVisible === visible.length ? 'checked' : ''} ${visible.length ? '' : 'disabled'}> Select all on this page</label><span>${ui.selectedTaskIds.size} selected</span><button class="danger-btn compact" data-act="delete-selected" ${ui.selectedTaskIds.size ? '' : 'disabled'}>Delete selected</button></div>`;
+  return head('Todo', 'Browse every task by date. Select tasks to delete them in bulk.', '')
   + `<section class="panel"><form id="task-form" class="add-form">
       <input class="field grow" name="title" placeholder="Add a task… e.g. “Submit report by Friday, urgent” or “Gym every Monday”" autocomplete="off" required>
       <input class="field" type="date" name="due" value="${esc(k)}" aria-label="Due date">
@@ -238,17 +242,17 @@ function todoPage() {
       <select class="field" name="repeat" aria-label="Repeat">${REPEATS.map(r => `<option value="${r}">${r === 'None' ? 'No repeat' : 'Repeat: ' + r}</option>`).join('')}</select>
       <button class="primary-btn" type="submit">Add</button></form></section>
     <div class="toolbar"><div class="tabs"><button class="tab ${ui.todoTab === 'due' ? 'on' : ''}" data-act="tab" data-tab="due">Due <b>${dueCount}</b></button><button class="tab ${ui.todoTab === 'done' ? 'on' : ''}" data-act="tab" data-tab="done">Done <b>${doneList.length}</b></button></div>${pager('todo', day)}</div>
-    <section class="panel list-panel">${body}</section>`;
+    <section class="panel list-panel">${bulk}${rows || empty('✓', ui.todoTab === 'done' ? 'No completed tasks' : 'No tasks found', 'Add a task or choose another date.')}${listPagination('todo', ui.todoPage, all.length)}</section>`;
 }
 
 /* ---------- Finance ---------- */
 function financePage() {
-  const day = ui.finDay, k = dayKey(day), list = txOn(k), spent = sum(list, 'expense'), inc = sum(list, 'income'), other = spentOn(addDays(k, -1));
-  const cats = byCategory(list), lim = state.settings.dailyLimit, maxCat = cats[0]?.[1] || 1;
+  const day = ui.finDay, k = dayKey(day), allTransactions = txOn(k), pages = Math.max(1, Math.ceil(allTransactions.length / PAGE_SIZE)); ui.finPage = Math.min(ui.finPage, pages); const list = allTransactions.slice((ui.finPage - 1) * PAGE_SIZE, ui.finPage * PAGE_SIZE), spent = sum(allTransactions, 'expense'), inc = sum(allTransactions, 'income'), other = spentOn(addDays(k, -1));
+  const cats = byCategory(allTransactions), lim = state.settings.dailyLimit, maxCat = cats[0]?.[1] || 1;
   const cmp = `vs previous day ${money(other)}`;
   return head('Finance', `Transactions · ${fmtDay(k)}`, '')
   + `<div class="toolbar">${pager('fin', day)}<form id="limit-form" class="limit-form"><label>Daily limit <input class="field sm" name="limit" type="number" min="0" step="1" value="${lim || ''}" placeholder="off"></label><button class="secondary-btn compact" type="submit">Set</button></form></div>
-  <div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${list.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${list.length} transaction${list.length === 1 ? '' : 's'}`)}</div>
+  <div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>
   ${lim > 0 && k === today() ? `<section class="panel"><div class="limit"><div class="bar ${spent > lim ? 'over' : ''}"><i style="width:${Math.min(100, spent / lim * 100)}%"></i></div><small>${money(spent)} of ${money(lim)} daily limit${spent > lim ? ' — exceeded' : ` — ${money(lim - spent)} left`}</small></div></section>` : ''}
   <section class="panel"><form id="tx-form" class="add-form">
     <input class="field" type="date" name="date" value="${esc(k)}" aria-label="Transaction date"><select class="field" name="type" aria-label="Type"><option value="expense">Expense</option><option value="income">Income</option></select>
@@ -256,7 +260,7 @@ function financePage() {
     <input class="field grow" name="note" placeholder="What was it? e.g. “lunch at Subway” — AI picks the category" autocomplete="off">
     <select class="field" name="category" aria-label="Category"><option value="">Category: Auto (AI)</option>${opts(EXPENSE_CATEGORIES)}</select>
     <button class="primary-btn" type="submit">Add transaction</button></form></section>
-  <div class="grid dash-grid"><section class="panel list-panel"><div class="panel-title pad">${esc(fmtDay(k))} transactions</div>${list.map(txRow).join('') || empty('₹', 'No transactions', 'Add one above, or type it in the smart bar at the top.')}</section>
+  <div class="grid dash-grid"><section class="panel list-panel"><div class="panel-title pad">${esc(fmtDay(k))} transactions</div>${list.map(txRow).join('') || empty('₹', 'No transactions', 'Add one above, or type it in the smart bar at the top.')}${listPagination('fin', ui.finPage, allTransactions.length)}</section>
   <section class="panel"><div class="panel-title">By category</div>${cats.map(([c, v]) => `<div class="cmp"><span>${esc(c)}</span><div class="bar"><i style="width:${v / maxCat * 100}%"></i></div><b>${money(v)}</b></div>`).join('') || '<p class="muted">No spending to break down.</p>'}</section></div>`;
 }
 
@@ -299,8 +303,25 @@ function editTxModal(id) {
     <label>Transaction date<input class="field" type="date" name="date" value="${esc(t.date)}" required></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save</button></div></form>`);
 }
+function currentVisibleTaskIds() {
+  const k = dayKey(ui.todoDay), all = ui.todoTab === 'due' ? (k >= today() ? incomplete().slice().sort(taskSort) : incomplete().filter(t => t.due === k).sort(taskSort)) : doneOn(k);
+  return all.slice((ui.todoPage - 1) * PAGE_SIZE, ui.todoPage * PAGE_SIZE).map(t => t.id);
+}
+function deleteSelectedTasks() {
+  const ids = [...ui.selectedTaskIds].filter(id => state.tasks.some(t => t.id === id));
+  if (!ids.length) return;
+  if (!window.confirm(`Delete ${ids.length} selected task${ids.length === 1 ? '' : 's'}? This cannot be undone except with Undo.`)) return;
+  snapshot();
+  const removed = state.tasks.filter(t => ids.includes(t.id));
+  const series = new Set(removed.map(t => t.seriesId).filter(Boolean));
+  state.tasks = state.tasks.filter(t => !ids.includes(t.id));
+  for (const sid of series) state.tasks.forEach(t => { if (t.seriesId === sid) { t.repeat = 'None'; t.seriesId = ''; } });
+  ui.selectedTaskIds.clear();
+  commit(); toast(`${ids.length} task${ids.length === 1 ? '' : 's'} deleted`, { undo: true });
+}
 function deleteTask(id) {
   const t = state.tasks.find(x => x.id === id); if (!t) return;
+  ui.selectedTaskIds.delete(id);
   snapshot();
   state.tasks = state.tasks.filter(x => x.id !== id);
   if (t.seriesId) state.tasks.forEach(x => { if (x.seriesId === t.seriesId) { x.repeat = 'None'; x.seriesId = ''; } });
@@ -313,8 +334,11 @@ document.addEventListener('click', e => {
   const a = el.dataset.act;
   if (a === 'toggle') return;               /* handled on change */
   if (a === 'go') setPage(el.dataset.page);
-  else if (a === 'tab') { ui.todoTab = el.dataset.tab; render(); }
-  else if (a === 'pager') { ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.dataset.day; render(); }
+  else if (a === 'tab') { ui.todoTab = el.dataset.tab; ui.todoPage = 1; ui.selectedTaskIds.clear(); render(); }
+  else if (a === 'list-page') { const key = el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'; ui[key] = Number(el.dataset.page) || 1; if (key === 'todoPage') ui.selectedTaskIds.clear(); render(); }
+  else if (a === 'select-page') { const visible = currentVisibleTaskIds(); visible.forEach(id => el.checked ? ui.selectedTaskIds.add(id) : ui.selectedTaskIds.delete(id)); render(); }
+  else if (a === 'delete-selected') deleteSelectedTasks();
+  else if (a === 'pager') { ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.dataset.day; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render(); }
   else if (a === 'edit-task') editTaskModal(el.dataset.id);
   else if (a === 'edit-tx') editTxModal(el.dataset.id);
   else if (a === 'del-task') deleteTask(el.dataset.id);
@@ -322,9 +346,10 @@ document.addEventListener('click', e => {
   else if (a === 'close-modal') closeModal();
 });
 document.addEventListener('change', e => { const el = e.target.closest('[data-act="toggle"]'); if (el) toggleTask(el.dataset.id, el.checked); });
+document.addEventListener('change', e => { const el = e.target.closest('[data-act="select-task"]'); if (!el) return; el.checked ? ui.selectedTaskIds.add(el.dataset.id) : ui.selectedTaskIds.delete(el.dataset.id); render(); });
 document.addEventListener('change', e => {
   const el = e.target.closest('.date-pager'); if (!el || !/^\d{4}-\d\d-\d\d$/.test(el.value)) return;
-  ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; render();
+  ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
 });
 document.addEventListener('submit', async e => {
   const f = e.target; if (!f.id || f.id === 'auth-form') return;
@@ -345,6 +370,7 @@ document.addEventListener('submit', async e => {
     state.tasks.push(makeTask({ title: cleanTitle, due: fd.get('due') || r.due, priority: fd.get('priority') || r.priority, category: fd.get('category') || r.category, repeat }));
     commit(); toast('Task added to Due', { undo: true });
   } else if (f.id === 'tx-form') {
+    ui.finPage = 1;
     const note = String(fd.get('note') || '').trim(), type = fd.get('type'), amount = Number(fd.get('amount'));
     let category = fd.get('category');
     if (type === 'income' && !category) category = 'Other';
@@ -388,7 +414,7 @@ $('#export-btn').addEventListener('click', () => {
 /* ---------- new-day handling: roll recurring tasks, refresh "today"/"yesterday" ---------- */
 function checkNewDay() {
   if (ui.lastDay === today()) return;
-  ui.lastDay = today(); ui.todoDay = today(); ui.finDay = today();
+  ui.lastDay = today(); ui.todoDay = today(); ui.finDay = today(); ui.todoPage = 1; ui.finPage = 1; ui.selectedTaskIds.clear();
   commit(); toast('New day — recurring tasks updated, overdue tasks kept in Due');
 }
 setInterval(checkNewDay, 30000);

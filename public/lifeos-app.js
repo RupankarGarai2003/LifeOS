@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS, canonicalExpenseCategory, canonicalIncomeCategory, canonicalTodoCategory, canonicalTransactionType, isValidDateKey, selectDueTasks } from '/lifeos-logic.js';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS, canonicalExpenseCategory, canonicalIncomeCategory, canonicalTodoCategory, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount } from '/lifeos-logic.js';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -101,8 +101,7 @@ const canon = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Ar
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); $('#save-status').textContent = currentUser ? 'Saving…' : 'Saved on this device'; }
   catch (e) { $('#save-status').textContent = 'Storage full — export a backup'; toast('Could not save: browser storage may be full'); }
-  const due = state.tasks.filter(t => !t.done).length;
-  $('#task-nav-count').textContent = due;
+  $('#task-nav-count').textContent = todayDueCount(state.tasks, today());
   queueCloudSave();
 }
 /* any change: roll recurring tasks forward, persist, redraw */
@@ -233,8 +232,9 @@ function pager(scope, day) {
   return `<div class="pager" role="group" aria-label="Choose date">
     <button class="pg-arrow" data-act="pager" data-scope="${scope}" data-day="${prev}" aria-label="Previous day">‹</button>
     <label class="pg-tab on"><b>${isToday ? 'Today' : esc(fmtDay(k))}</b><small><input aria-label="Select date" type="date" class="date-pager" data-scope="${scope}" value="${esc(k)}"></small></label>
-    <button class="pg-arrow" data-act="pager" data-scope="${scope}" data-day="${next}" ${isToday ? 'disabled' : ''} aria-label="Next day">›</button>
+    <button class="pg-arrow" data-act="pager" data-scope="${scope}" data-day="${next}" aria-label="Next day">›</button>
     ${!isToday ? `<button class="pg-arrow" data-act="pager" data-scope="${scope}" data-day="${today()}">Today</button>` : ''}
+    ${scope === 'todo' ? `<button class="pg-arrow pg-shortcut" data-act="pager" data-scope="todo" data-day="${addDays(today(), 1)}" ${k === addDays(today(), 1) ? 'aria-current="date"' : ''}>Tomorrow</button><button class="pg-arrow pg-shortcut" data-act="pager" data-scope="todo" data-day="${addDays(today(), 2)}" ${k === addDays(today(), 2) ? 'aria-current="date"' : ''}>Next day</button>` : ''}
   </div>`;
 }
 function listPagination(scope, page, total) {
@@ -281,7 +281,7 @@ function buildCoachSummary() {
   const last7 = state.transactions.filter(t => t.date >= addDays(t0, -6) && t.date <= t0);
   const last30 = state.transactions.filter(t => t.date >= addDays(t0, -29) && t.date <= t0);
   const overdue = incomplete().filter(t => t.due && t.due < t0);
-  const dueToday = incomplete().filter(t => !t.due || t.due === t0);
+  const dueToday = selectDueTasks(state.tasks, t0, t0);
   const completed30 = state.tasks.filter(t => t.done && t.completedAt >= addDays(t0, -29)).length;
   const categorySpend = byCategory(last30).slice(0, 6).map(([category, amount]) => ({ category, amount: Math.round(amount * 100) / 100 }));
   return {
@@ -442,7 +442,7 @@ function render() {
   $('#page-content').innerHTML = pages[ui.page]();
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === ui.page));
   $('#crumb').textContent = { dashboard: 'Dashboard', todo: 'Todo', finance: 'Finance' }[ui.page];
-  $('#task-nav-count').textContent = incomplete().length;
+  $('#task-nav-count').textContent = todayDueCount(state.tasks, today());
   document.documentElement.dataset.theme = state.settings.theme;
   $('#theme-toggle').textContent = state.settings.theme === 'dark' ? '☀' : '☾';
 }

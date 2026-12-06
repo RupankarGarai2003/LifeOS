@@ -20,6 +20,11 @@ export function selectDueTasks(tasks, selectedDate, currentDate) {
   });
 }
 
+/* Sidebar badge is the count for the current Due view, not every future open task. */
+export function todayDueCount(tasks, currentDate) {
+  return selectDueTasks(tasks, currentDate, currentDate).length;
+}
+
 export const TODO_CATEGORIES = ['Work', 'Personal', 'Health', 'Finance', 'Learning', 'Home', 'Errands', 'Social'];
 export const EXPENSE_CATEGORIES = ['Food', 'Groceries', 'Transport', 'Bills', 'Essential', 'Housing', 'Shopping', 'Health', 'Entertainment', 'Education', 'Personal care', 'Gifts', 'Other'];
 

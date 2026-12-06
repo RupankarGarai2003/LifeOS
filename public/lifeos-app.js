@@ -43,10 +43,11 @@ function normalize(x) {
     const status = String(t.status ?? '').trim().toLowerCase();
     const done = typeof t.done === 'boolean' ? t.done : ['done', 'complete', 'completed'].includes(status);
     const completedAt = isValidDateKey(t.completedAt) ? t.completedAt : (done ? due : '');
+    const id = String(t.id || uid());
     return {
-      id: String(t.id || uid()), title: String(t.title || 'Untitled').slice(0, 140), due,
+      id, title: String(t.title || 'Untitled').slice(0, 140), due,
       priority: normalizePriority(t.priority), category: canonicalTodoCategory(t.category),
-      repeat, seriesId: repeat !== 'None' ? String(t.seriesId || uid()) : '', notes: String(t.notes || ''),
+      repeat, seriesId: repeat !== 'None' ? String(t.seriesId || `legacy-${id}`) : '', notes: String(t.notes || ''),
       done, completedAt, completedTs: String(t.completedTs || ''), createdAt: String(t.createdAt || '')
     };
   });
@@ -94,7 +95,7 @@ function load() {
 let state = load();
 let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), lastDay: today() };
 const PAGE_SIZE = 10;
-let currentUser = null, cloudTimer = null, cloudUnsub = null, authMode = 'signin', applyingCloud = false, lastSynced = '', pendingRemoteRender = false;
+let currentUser = null, cloudTimer = null, cloudUnsub = null, authMode = 'signin', applyingCloud = false, lastSynced = '', pendingRemoteRender = false, authLoadSeq = 0, cloudWriteChain = Promise.resolve();
 let lastSnapshot = null, aiServerOff = false;
 
 const canon = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, key) => { if (x[key] !== undefined) o[key] = x[key]; return o; }, {}) : x);
@@ -222,7 +223,7 @@ const OPTION_ICONS = {
   Expense:'📉', Income:'📈', 'Auto (AI)':'✨'
 };
 const optionLabel = v => `${OPTION_ICONS[v] || '📌'} ${v}`;
-const opts = (list, sel) => list.map(v => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${optionLabel(v)}</option>`).join('');
+const opts = (list, sel) => list.map(v => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(optionLabel(v))}</option>`).join('');
 
 /* ---------- shared UI pieces ---------- */
 function head(title, sub, actions = '') { return `<div class="page-head"><div><div class="eyebrow">${esc(fmtDay(today()).toUpperCase())}</div><h1>${title}</h1><p>${sub}</p></div><div class="head-actions">${actions}</div></div>`; }
@@ -245,16 +246,16 @@ function listPagination(scope, page, total) {
 }
 function taskRow(t, selectable = false) {
   const over = !t.done && t.due && t.due < today();
-  return `<div class="task-row ${t.done ? 'is-done' : ''}">${selectable ? `<input class="select-task" type="checkbox" data-act="select-task" data-id="${t.id}" ${ui.selectedTaskIds.has(t.id) ? 'checked' : ''} aria-label="Select ${esc(t.title)}">` : ''}<input class="task-check" type="checkbox" data-act="toggle" data-id="${t.id}" ${t.done ? 'checked' : ''} aria-label="Mark ${t.done ? 'not done' : 'done'}">
+  return `<div class="task-row ${t.done ? 'is-done' : ''}">${selectable ? `<input class="select-task" type="checkbox" data-act="select-task" data-id="${esc(t.id)}" ${ui.selectedTaskIds.has(t.id) ? 'checked' : ''} aria-label="Select ${esc(t.title)}">` : ''}<input class="task-check" type="checkbox" data-act="toggle" data-id="${esc(t.id)}" ${t.done ? 'checked' : ''} aria-label="Mark ${t.done ? 'not done' : 'done'}">
     <div class="task-info"><div class="task-name">${esc(t.title)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span><span class="${over ? 'late' : ''}">${t.done ? '✓ ' + esc(dueLabel(t.completedAt)) : (over ? 'Overdue · ' : '') + esc(dueLabel(t.due))}</span>${t.repeat !== 'None' ? `<span class="rep">↻ ${esc(t.repeat)}</span>` : ''}${t.notes ? `<span title="${esc(t.notes)}">✎ note</span>` : ''}</div></div>
     <span class="priority ${t.priority}">${t.priority}</span>
-    <button class="icon-btn" data-act="edit-task" data-id="${t.id}" title="Edit" aria-label="Edit task">✎</button><button class="icon-btn danger" data-act="del-task" data-id="${t.id}" title="Delete" aria-label="Delete task">🗑</button></div>`;
+    <button class="icon-btn" data-act="edit-task" data-id="${esc(t.id)}" title="Edit" aria-label="Edit task">✎</button><button class="icon-btn danger" data-act="del-task" data-id="${esc(t.id)}" title="Delete" aria-label="Delete task">🗑</button></div>`;
 }
 const group = (title, list, tone = '') => list.length ? `<div class="group ${tone}"><div class="group-title">${title} <b>${list.length}</b></div>${list.map(taskRow).join('')}</div>` : '';
 const empty = (icon, title, sub) => `<div class="empty"><div class="empty-icon">${icon}</div><strong>${title}</strong><p>${sub}</p></div>`;
 function txRow(t) {
   return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span></div></div>
-    <div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="edit-tx" data-id="${t.id}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${t.id}" title="Delete" aria-label="Delete">🗑</button></div>`;
+    <div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`;
 }
 
 /* ---------- Dashboard ---------- */
@@ -322,7 +323,7 @@ function dashboard() {
     ${stat('Done today', pr.done, `${doneOn(yesterday()).length} done yesterday`, 'good')}
     ${stat('Spent today', money(sT), delta === null ? 'No spending yesterday' : `${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)}% vs yesterday`, lim && sT > lim ? 'bad' : '')}
     ${stat('Income today', money(sum(txOn(t0), 'income')), `Net ${money(sum(txOn(t0), 'income') - sT)}`)}</div>
-  <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => t.type === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => t.type === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => t.type === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
+  <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
   ${coachPanel()}
   <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses across all dates</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
     ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
@@ -461,7 +462,7 @@ function addTaskModal() {
   openModal(`<form id="task-form"><h2>Add task</h2><p class="muted">Review the details, then confirm to add this task.</p>
     <label>Task title<input class="field" name="title" placeholder="What do you need to do?" required maxlength="140"></label>
     <div class="row2"><label>Due date<input class="field" type="date" name="due" value="${esc(due)}"></label><label>Priority<select class="field" name="priority"><option value="">Auto</option>${opts(['High', 'Medium', 'Low'])}</select></label></div>
-    <div class="row2"><label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${opts(TODO_CATEGORIES)}</select></label><label>Repeat<select class="field" name="repeat">${REPEATS.map(r => `<option value="${r}">${optionLabel(r === 'None' ? 'No repeat' : r)}</option>`).join('')}</select></label></div>
+    <div class="row2"><label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${opts(TODO_CATEGORIES)}</select></label><label>Repeat<select class="field" name="repeat">${REPEATS.map(r => `<option value="${esc(r)}">${esc(optionLabel(r === 'None' ? 'No repeat' : r))}</option>`).join('')}</select></label></div>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add task</button></div></form>`);
 }
 function addTxModal() {
@@ -476,7 +477,7 @@ function addTxModal() {
 
 function editTaskModal(id) {
   const t = state.tasks.find(x => x.id === id); if (!t) return;
-  openModal(`<form id="edit-task-form" data-id="${id}"><h2>Edit task</h2>
+  openModal(`<form id="edit-task-form" data-id="${esc(id)}"><h2>Edit task</h2>
     <label>Title<input class="field" name="title" value="${esc(t.title)}" required></label>
     <div class="row2"><label>Due date<input class="field" type="date" name="due" value="${esc(t.due)}"></label><label>Priority<select class="field" name="priority">${opts(['High', 'Medium', 'Low'], t.priority)}</select></label></div>
     <div class="row2"><label>Category<select class="field" name="category">${opts(TODO_CATEGORIES.includes(t.category) ? TODO_CATEGORIES : [...TODO_CATEGORIES, t.category], t.category)}</select></label><label>Repeat<select class="field" name="repeat">${opts(REPEATS, t.repeat)}</select></label></div>
@@ -486,7 +487,7 @@ function editTaskModal(id) {
 function editTxModal(id) {
   const t = state.transactions.find(x => x.id === id); if (!t) return;
   const cats = t.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-  openModal(`<form id="edit-tx-form" data-id="${id}"><h2>Edit ${t.type}</h2>
+  openModal(`<form id="edit-tx-form" data-id="${esc(id)}"><h2>Edit ${t.type}</h2>
     <div class="row2"><label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" value="${t.amount}" required></label><label>Category<select class="field" name="category">${opts(cats.includes(t.category) ? cats : [...cats, t.category], t.category)}</select></label></div>
     <label>Note<input class="field" name="note" value="${esc(t.note)}"></label>
     <label>Transaction date<input class="field" type="date" name="date" value="${esc(t.date)}" required></label>
@@ -654,34 +655,62 @@ function friendlyAuthError(err) {
 function showAuth() { $('.sync-card strong').textContent = 'Local workspace'; $('.sync-card small').textContent = 'Autosave is on'; document.body.classList.add('auth-locked'); $('#auth-screen').hidden = false; $('#account-chip').hidden = true; }
 function showApp(user) { $('.sync-card strong').textContent = 'Cloud workspace'; $('.sync-card small').textContent = 'Synced to ' + (user.email || 'your account'); document.body.classList.remove('auth-locked'); $('#auth-screen').hidden = true; $('#account-chip').hidden = false; $('#account-email').textContent = user.email || 'Signed in'; }
 function queueCloudSave() {
-  if (!currentUser || applyingCloud) return;
-  if (canon(state) === lastSynced) return;
+  const user = currentUser;
+  if (!user || applyingCloud) return;
+  const payload = JSON.parse(JSON.stringify(state));
+  const sent = canon(payload);
+  if (sent === lastSynced) return;
   clearTimeout(cloudTimer);
-  cloudTimer = setTimeout(async () => {
-    try { const sent = canon(state); await setDoc(doc(db, 'users', currentUser.uid), { data: state, updatedAt: serverTimestamp() }); lastSynced = sent; $('#save-status').textContent = 'Synced to cloud'; }
-    catch (err) { console.error('Cloud save failed', err); $('#save-status').textContent = 'Saved on this device · cloud sync error'; }
+  cloudTimer = setTimeout(() => {
+    cloudWriteChain = cloudWriteChain.catch(() => {}).then(async () => {
+      if (!currentUser || currentUser.uid !== user.uid) return;
+      try {
+        await setDoc(doc(db, 'users', user.uid), { data: payload, updatedAt: serverTimestamp() });
+        if (currentUser?.uid === user.uid) { lastSynced = sent; $('#save-status').textContent = 'Synced to cloud'; }
+      } catch (err) {
+        if (currentUser?.uid === user.uid) { console.error('Cloud save failed', err); $('#save-status').textContent = 'Saved on this device · cloud sync error'; }
+      }
+    });
   }, 650);
 }
-async function loadCloudForUser(user) {
+async function loadCloudForUser(user, sequence) {
   const ref = doc(db, 'users', user.uid);
+  const isCurrentSession = () => sequence === authLoadSeq && currentUser?.uid === user.uid;
   try {
-    const snap = await getDoc(ref);
+    // Isolate local cache before any network await so a failed/slow account load
+    // cannot briefly expose the previous account's local workspace.
     let owner = null; try { owner = localStorage.getItem(OWNER_KEY); } catch (e) {}
-    if (owner && owner !== user.uid && !(snap.exists() && snap.data()?.data)) { state = seed(); try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+    if (owner && owner !== user.uid) {
+      state = seed();
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    }
     try { localStorage.setItem(OWNER_KEY, user.uid); } catch (e) {}
-    if (snap.exists() && snap.data()?.data) { applyingCloud = true; state = normalize(snap.data().data); ensureRecurring(state.tasks, today(), uid); try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} applyingCloud = false; }
-    else { ensureRecurring(state.tasks, today(), uid); await setDoc(ref, { data: state, updatedAt: serverTimestamp() }); lastSynced = canon(state); }
+    const snap = await getDoc(ref);
+    if (!isCurrentSession()) return;
+    if (snap.exists() && snap.data()?.data) {
+      applyingCloud = true; state = normalize(snap.data().data); ensureRecurring(state.tasks, today(), uid);
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} applyingCloud = false;
+    } else {
+      ensureRecurring(state.tasks, today(), uid);
+      await setDoc(ref, { data: state, updatedAt: serverTimestamp() });
+      if (!isCurrentSession()) return;
+      lastSynced = canon(state);
+    }
+    if (!isCurrentSession()) return;
     if (cloudUnsub) cloudUnsub();
     cloudUnsub = onSnapshot(ref, s => {
-      if (s.metadata.hasPendingWrites) return;
+      if (!isCurrentSession() || s.metadata.hasPendingWrites) return;
       const remote = s.data()?.data; if (!remote) return;
       const next = normalize(remote), str = canon(next);
       if (str === lastSynced || str === canon(state)) { lastSynced = str; return; }
       lastSynced = str; applyingCloud = true; state = next; try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} applyingCloud = false;
       if (userIsInteracting()) pendingRemoteRender = true; else render();
-    }, err => console.warn('Cloud listener error', err));
-    save(); render();       /* save() pushes the cleaned-up (3-section) data back to the cloud */
-  } catch (err) { applyingCloud = false; console.error(err); toast('Could not connect to cloud data. Check Firestore setup and rules.'); render(); }
+    }, err => { if (isCurrentSession()) console.warn('Cloud listener error', err); });
+    save(); render();
+  } catch (err) {
+    if (!isCurrentSession()) return;
+    applyingCloud = false; console.error(err); toast('Could not connect to cloud data. Check Firestore setup and rules.'); render();
+  }
 }
 function showAuthPage(mode) {
   authMode = mode;
@@ -713,11 +742,18 @@ $('#auth-reset').addEventListener('click', async () => {
 });
 $('#auth-logout').addEventListener('click', () => signOut(auth));
 onAuthStateChanged(auth, async user => {
-  const prev = currentUser; currentUser = user;
-  if (user) { showApp(user); await loadCloudForUser(user); }
-  else {
-    if (cloudUnsub) { cloudUnsub(); cloudUnsub = null; }
-    clearTimeout(cloudTimer);
+  const prev = currentUser;
+  authLoadSeq += 1;
+  const sequence = authLoadSeq;
+  currentUser = user;
+  clearTimeout(cloudTimer);
+  if (cloudUnsub) { cloudUnsub(); cloudUnsub = null; }
+  if (user) {
+    // Reset a different account's cached data synchronously before unlocking the UI.
+    let owner = null; try { owner = localStorage.getItem(OWNER_KEY); } catch (e) {}
+    if (owner && owner !== user.uid) { state = seed(); lastSynced = ''; try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(OWNER_KEY, user.uid); } catch (e) {} }
+    showApp(user); await loadCloudForUser(user, sequence);
+  } else {
     if (prev) { state = seed(); lastSynced = ''; try { localStorage.removeItem(KEY); localStorage.removeItem(LEGACY_KEY); localStorage.removeItem(OWNER_KEY); } catch (e) {} ui.page = 'dashboard'; render(); }
     showAuth();
   }

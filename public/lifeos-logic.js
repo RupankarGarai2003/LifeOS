@@ -82,30 +82,43 @@ export function nextDue(rep, k) {
    keep one upcoming occurrence scheduled. Completing a recurring task therefore
    advances the series (e.g. Daily -> tomorrow) without removing overdue copies. */
 export function ensureRecurring(tasks, t0, newId) {
-  const groups = {};
-  tasks.forEach(t => { if (t.repeat && t.repeat !== 'None' && t.seriesId && t.due) (groups[t.seriesId] ||= []).push(t); });
+  if (!Array.isArray(tasks) || !isValidDateKey(t0)) return false;
+  const groups = new Map();
+  tasks.forEach(task => {
+    if (!task || !task.seriesId || !task.due || !isValidDateKey(task.due) || !REPEATS.includes(task.repeat) || task.repeat === 'None') return;
+    if (!groups.has(task.seriesId)) groups.set(task.seriesId, []);
+    groups.get(task.seriesId).push(task);
+  });
   let changed = false;
-  const addOccurrence = (template, due) => {
-    if (tasks.some(t => t.seriesId === template.seriesId && t.due === due)) return false;
+  const addOccurrence = (template, due, existing) => {
+    if (existing.has(due)) return false;
     tasks.push({ ...template, id: newId(), due, done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() });
+    existing.add(due);
     return true;
   };
-  for (const sid in groups) {
-    const series = groups[sid];
-    const template = series.reduce((a, b) => (a.due >= b.due ? a : b));
-    // If a future occurrence already exists, the series is already scheduled ahead.
-    if (template.due > t0) continue;
-    let cur = template.due, guard = 0;
+  for (const series of groups.values()) {
+    const ordered = series.slice().sort((a, b) => a.due.localeCompare(b.due));
+    const template = ordered[ordered.length - 1];
+    const existing = new Set(ordered.map(task => task.due));
+    let cursor = ordered[0].due;
+    const horizon = template.due > t0 ? template.due : t0;
+    let guard = 0;
+    // Fill missing occurrences between the first and latest known date. This
+    // preserves missed dates even when a later/future occurrence already exists.
     while (guard++ < 1000) {
-      const next = nextDue(template.repeat, cur);
-      if (!next) break;
-      if (next > t0) {
-        // Keep the next upcoming occurrence even when an earlier one was missed.
-        changed = addOccurrence(template, next) || changed;
-        break;
-      }
-      changed = addOccurrence(template, next) || changed;
-      cur = next;
+      const next = nextDue(template.repeat, cursor);
+      if (!next || next > horizon) break;
+      changed = addOccurrence(template, next, existing) || changed;
+      cursor = next;
+    }
+    // Keep exactly one next occurrence beyond today when none is already scheduled.
+    if (template.due <= t0) {
+      const next = nextDue(template.repeat, cursor);
+      if (next && next > t0) changed = addOccurrence(template, next, existing) || changed;
+    } else if (template.done) {
+      // If a future occurrence was completed early, keep the series moving forward.
+      const next = nextDue(template.repeat, template.due);
+      if (next) changed = addOccurrence(template, next, existing) || changed;
     }
   }
   return changed;

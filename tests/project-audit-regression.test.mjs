@@ -5,6 +5,7 @@ import { ensureRecurring, canonicalExpenseCategory, canonicalIncomeCategory, can
 
 const app = await readFile(new URL('../public/lifeos-app.js', import.meta.url), 'utf8');
 const api = await readFile(new URL('../app/api/classify/route.ts', import.meta.url), 'utf8');
+const css = await readFile(new URL('../app/globals.css', import.meta.url), 'utf8');
 
 test('recurring series backfills missed dates even when a later occurrence exists', () => {
   const tasks = [
@@ -76,4 +77,18 @@ test('account cache is isolated before the UI unlocks for a different Firebase u
 
 test('legacy recurring tasks derive a stable series ID from their stable task ID', () => {
   assert.match(app, /seriesId: repeat !== 'None' \? String\(t\.seriesId \|\| `legacy-\$\{id\}`\) : ''/);
+});
+
+
+test('date navigation text shortcuts use full-width shortcut styling', () => {
+  assert.match(app, /pg-arrow pg-shortcut pg-today-shortcut/);
+  assert.match(css, /\.pager>\.pg-shortcut\{[^}]*min-width:max-content[^}]*white-space:nowrap/s);
+  assert.match(css, /\.pager>\.pg-tab\{flex:0 0 auto/);
+});
+
+
+test('date navigation text shortcuts use full-width shortcut styling', () => {
+  assert.match(app, /pg-arrow pg-shortcut pg-today-shortcut/);
+  assert.match(css, /\.pager>\.pg-shortcut\{[^}]*min-width:max-content[^}]*white-space:nowrap/s);
+  assert.match(css, /\.pager>\.pg-tab\{flex:0 0 auto/);
 });

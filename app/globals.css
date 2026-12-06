@@ -64,6 +64,19 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .pager{display:flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--line);padding:4px;border-radius:12px}.pg-tab{border:0;background:none;padding:6px 16px;border-radius:9px;text-align:center;line-height:1.15}
 .pg-tab b{display:block;font-size:13px}.pg-tab small{font-size:11px;color:var(--muted)}.pg-tab.on{background:var(--accent-soft);color:var(--accent)}.pg-tab.on small{color:inherit;opacity:.8}
 .pg-arrow{border:0;background:none;width:28px;height:36px;border-radius:8px;font-size:20px;color:var(--muted)}.pg-arrow:disabled{opacity:.25;cursor:default}.pg-arrow:not(:disabled):hover{background:var(--surface-2)}.pg-shortcut{width:auto;min-width:max-content;padding:0 10px;height:32px;font-size:12px;font-weight:650;white-space:nowrap}.pg-shortcut[aria-current="date"]{background:var(--accent-soft);color:var(--accent)}
+/* Date navigation: keep text shortcuts from inheriting the narrow arrow-button width. */
+.pager{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.pager>.pg-arrow{flex:0 0 28px}
+.pager>.pg-tab{flex:0 0 auto;min-width:142px}
+.pager>.pg-shortcut{flex:0 0 auto;width:auto;min-width:max-content;padding:0 11px;height:36px;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;overflow:visible}
+.pager>.pg-today-shortcut{min-width:58px}
+.pager>.pg-shortcut[aria-current="date"]{background:var(--accent-soft);color:var(--accent)}
+@media(max-width:560px){
+  .pager{gap:4px}
+  .pager>.pg-tab{min-width:126px;padding:6px 10px}
+  .pager>.pg-shortcut{padding:0 8px;font-size:11px}
+}
+
 .limit-form{display:flex;align-items:center;gap:8px}.limit-form label{display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:600}
 .group{margin:6px 0 10px}.group-title{font:700 11.5px Inter;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);padding:10px 4px 2px}.group-title b{background:var(--surface-2);border-radius:99px;padding:0 7px;margin-left:4px}.group.late .group-title{color:var(--red)}
 .task-row,.tx-row{display:flex;align-items:center;gap:12px;padding:11px 4px;border-bottom:1px solid var(--line)}.task-row:last-child,.tx-row:last-child,.group .task-row:last-child{border-bottom:0}

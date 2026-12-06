@@ -234,7 +234,7 @@ function pager(scope, day) {
     <button class="pg-arrow" data-act="pager" data-scope="${scope}" data-day="${prev}" aria-label="Previous day">‹</button>
     <label class="pg-tab on"><b>${isToday ? 'Today' : esc(fmtDay(k))}</b><small><input aria-label="Select date" type="date" class="date-pager" data-scope="${scope}" value="${esc(k)}"></small></label>
     <button class="pg-arrow" data-act="pager" data-scope="${scope}" data-day="${next}" aria-label="Next day">›</button>
-    ${!isToday ? `<button class="pg-arrow" data-act="pager" data-scope="${scope}" data-day="${today()}">Today</button>` : ''}
+    ${!isToday ? `<button class="pg-arrow pg-shortcut pg-today-shortcut" data-act="pager" data-scope="${scope}" data-day="${today()}">Today</button>` : ''}
     ${scope === 'todo' ? `<button class="pg-arrow pg-shortcut" data-act="pager" data-scope="todo" data-day="${addDays(today(), 1)}" ${k === addDays(today(), 1) ? 'aria-current="date"' : ''}>Tomorrow</button><button class="pg-arrow pg-shortcut" data-act="pager" data-scope="todo" data-day="${addDays(today(), 2)}" ${k === addDays(today(), 2) ? 'aria-current="date"' : ''}>Next day</button>` : ''}
   </div>`;
 }

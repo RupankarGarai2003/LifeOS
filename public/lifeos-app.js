@@ -652,8 +652,15 @@ function friendlyAuthError(err) {
   const map = { 'auth/invalid-credential': 'Email or password is incorrect.', 'auth/email-already-in-use': 'An account already exists for this email.', 'auth/weak-password': 'Choose a password with at least 6 characters.', 'auth/invalid-email': 'Enter a valid email address.', 'auth/popup-closed-by-user': 'Google sign-in was cancelled.', 'auth/unauthorized-domain': 'Add this website domain in Firebase Authentication → Settings → Authorized domains.', 'auth/network-request-failed': 'Network error. Check your internet connection.', 'auth/api-key-not-valid.-please-pass-a-valid-api-key.': 'Firebase API key is invalid. Check NEXT_PUBLIC_FIREBASE_API_KEY in your environment variables and redeploy.' };
   return map[err?.code] || err?.message || 'Sign-in failed. Please try again.';
 }
-function showAuth() { $('.sync-card strong').textContent = 'Local workspace'; $('.sync-card small').textContent = 'Autosave is on'; document.body.classList.add('auth-locked'); $('#auth-screen').hidden = false; $('#account-chip').hidden = true; }
-function showApp(user) { $('.sync-card strong').textContent = 'Cloud workspace'; $('.sync-card small').textContent = 'Synced to ' + (user.email || 'your account'); document.body.classList.remove('auth-locked'); $('#auth-screen').hidden = true; $('#account-chip').hidden = false; $('#account-email').textContent = user.email || 'Signed in'; }
+let authRequested = false;
+function showAuth() { $('.sync-card strong').textContent = 'Local workspace'; $('.sync-card small').textContent = 'Autosave is on'; document.body.classList.add('auth-locked'); $('#auth-screen').hidden = !authRequested; $('#landing-screen').hidden = authRequested; $('#account-chip').hidden = true; }
+function openAuth(mode) { authRequested = true; showAuthPage(mode); showAuth(); window.scrollTo(0, 0); }
+function closeAuth() { authRequested = false; authError(''); showAuth(); }
+$('#landing-login').addEventListener('click', () => openAuth('signin'));
+$('#landing-login-2').addEventListener('click', () => openAuth('signin'));
+$('#landing-signup').addEventListener('click', () => openAuth('signup'));
+$('#auth-back').addEventListener('click', closeAuth);
+function showApp(user) { $('.sync-card strong').textContent = 'Cloud workspace'; $('.sync-card small').textContent = 'Synced to ' + (user.email || 'your account'); document.body.classList.remove('auth-locked'); authRequested = false; $('#auth-screen').hidden = true; $('#landing-screen').hidden = true; $('#account-chip').hidden = false; $('#account-email').textContent = user.email || 'Signed in'; }
 function queueCloudSave() {
   const user = currentUser;
   if (!user || applyingCloud) return;

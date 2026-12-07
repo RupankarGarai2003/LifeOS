@@ -7,6 +7,9 @@ export const metadata: Metadata = {
   description:
     "A private daily command center: dashboard, todo and finance.",
   manifest: "/manifest.webmanifest",
+  verification: {
+    google: "3VsQjMxsf8hPcpEoburTdQRb3InLKUralgND-khwDlg",
+  },
 };
 
 export const viewport: Viewport = {

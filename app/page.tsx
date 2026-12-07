@@ -36,8 +36,27 @@ export default function Home() {
 }
 
 const BODY_MARKUP = `
-<div class="auth-screen" id="auth-screen">
+<div class="landing-screen" id="landing-screen">
+  <header class="landing-nav">
+    <div class="auth-brand landing-brand"><span class="auth-brand-mark">L</span><span>LIFEOS</span></div>
+    <div class="landing-nav-actions"><button class="landing-btn ghost" id="landing-signup" type="button">Sign up</button><button class="landing-btn" id="landing-login" type="button">Login</button></div>
+  </header>
+  <main class="landing-hero">
+    <div class="auth-kicker">PERSONAL COMMAND CENTER</div>
+    <h1>Plan your days. Track your money.</h1>
+    <p>LIFEOS is a simple personal workspace for your daily tasks, recurring routines and income and expenses, all in one private place that syncs across your devices.</p>
+    <div class="landing-cta"><button class="landing-btn big" id="landing-login-2" type="button">Login to your workspace</button></div>
+    <ul class="landing-features">
+      <li><strong>✓ Todo</strong><span>Daily tasks, due dates and recurring routines.</span></li>
+      <li><strong>₹ Finance</strong><span>Log income and expenses and see where money goes.</span></li>
+      <li><strong>◫ Dashboard</strong><span>One overview of your day and your month.</span></li>
+    </ul>
+  </main>
+  <footer class="landing-footer">A personal project by its developer. Your data is private to your account. Sign-in is handled by Google Firebase Authentication. This site never asks for payment or card details.</footer>
+</div>
+<div class="auth-screen" id="auth-screen" hidden>
   <div class="auth-card auth-card-wide">
+    <button class="auth-link auth-back" id="auth-back" type="button">← Back to home</button>
     <div class="auth-brand"><span class="auth-brand-mark">L</span><span>LIFEOS</span></div>
     <section id="signin-panel" class="auth-panel">
       <div class="auth-kicker">YOUR PERSONAL WORKSPACE</div><h1>Welcome back</h1>

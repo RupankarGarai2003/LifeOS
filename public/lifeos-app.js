@@ -93,7 +93,7 @@ function load() {
   return seed();
 }
 let state = load();
-let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), lastDay: today() };
+let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), openBudgets: new Set(), lastDay: today() };
 const PAGE_SIZE = 10;
 let currentUser = null, cloudTimer = null, cloudUnsub = null, authMode = 'signin', applyingCloud = false, lastSynced = '', pendingRemoteRender = false, authLoadSeq = 0, cloudWriteChain = Promise.resolve();
 let lastSnapshot = null, aiServerOff = false;
@@ -358,6 +358,17 @@ function todoPage() {
 }
 
 /* ---------- Monthly category budgets ---------- */
+function budgetItems(category, transactions, open) {
+  const items = transactions
+    .filter(t => canonicalTransactionType(t.type) === 'expense' && canonicalExpenseCategory(t.category) === category)
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const total = items.reduce((n, t) => n + Number(t.amount || 0), 0);
+  const list = items.map(t => {
+    const amount = Number(t.amount || 0), share = total ? Math.round(amount / total * 1000) / 10 : 0;
+    return `<li><div><span>${esc(t.note || category)}</span><small>${esc(fmtDay(t.date))}</small></div><div><b>${money(amount)}</b><small>${share}%</small></div></li>`;
+  }).join('');
+  return `<div class="budget-items" ${open ? '' : 'hidden'}>${list ? `<ul>${list}</ul>` : '<p>No spending in this category yet.</p>'}</div>`;
+}
 function monthlyBudgetPanel(month, transactions) {
   const rawBudgets = state.settings.monthlyBudgets?.[month] || {};
   const budgets = {};
@@ -378,7 +389,7 @@ function monthlyBudgetPanel(month, transactions) {
   return `<section class="panel budget-panel"><div class="panel-head"><div><div class="panel-title">Monthly budgets</div><small class="muted">Set a spending limit for each expense category in ${esc(month)}.</small></div><span class="analytics-pill">${rows.length} categories</span></div>
     <div class="budget-overview"><div><small>Total budget</small><strong>${money(totalBudget)}</strong></div><div><small>Spent against budgets</small><strong>${money(totalSpent)}</strong></div><div><small>${remaining >= 0 ? 'Remaining' : 'Over budget'}</small><strong class="${remaining < 0 ? 'budget-over' : 'budget-ok'}">${money(Math.abs(remaining))}</strong></div></div>
     <form id="budget-form" class="budget-form"><label>Expense category<select class="field" name="category" required>${categoryOptions}</select></label><label>Monthly limit<input class="field" name="amount" type="number" min="1" step="0.01" required placeholder="e.g. 5000"></label><button class="primary-btn compact" type="submit">Save budget</button></form>
-    <div class="budget-list">${rows.length ? rows.map(([category, amount]) => { const spent = spentByCategory[category] || 0, pct = Math.min(100, spent / amount * 100), over = spent > amount; return `<div class="budget-row"><div class="budget-row-head"><strong>${esc(optionLabel(category))}</strong><span>${money(spent)} / ${money(amount)}</span><button class="icon-btn budget-remove" type="button" data-act="delete-budget" data-month="${esc(month)}" data-category="${esc(category)}" aria-label="Remove ${esc(category)} budget" title="Remove budget">×</button></div><div class="budget-track ${over ? 'over' : ''}"><i style="width:${pct}%"></i></div><small class="${over ? 'budget-over' : 'muted'}">${over ? `Over by ${money(spent - amount)}` : `${Math.round(spent / amount * 100)}% used · ${money(amount - spent)} left`}</small></div>`; }).join('') : `<div class="budget-empty">No monthly budgets yet. Add a category limit above to start tracking your spending.</div>`}</div>
+    <div class="budget-list">${rows.length ? rows.map(([category, amount]) => { const spent = spentByCategory[category] || 0, pct = Math.min(100, spent / amount * 100), over = spent > amount, key = `${month}|${category}`, open = ui.openBudgets.has(key); return `<div class="budget-row"><div class="budget-row-head"><button class="budget-toggle" type="button" data-act="budget-expand" data-key="${esc(key)}" aria-expanded="${open}"><strong>${esc(optionLabel(category))}</strong><i aria-hidden="true">▾</i></button><span>${money(spent)} / ${money(amount)}</span><button class="icon-btn budget-remove" type="button" data-act="delete-budget" data-month="${esc(month)}" data-category="${esc(category)}" aria-label="Remove ${esc(category)} budget" title="Remove budget">×</button></div><div class="budget-track ${over ? 'over' : ''}"><i style="width:${pct}%"></i></div><small class="${over ? 'budget-over' : 'muted'}">${over ? `Over by ${money(spent - amount)}` : `${Math.round(spent / amount * 100)}% used · ${money(amount - spent)} left`}</small>${budgetItems(category, transactions, open)}</div>`; }).join('') : `<div class="budget-empty">No monthly budgets yet. Add a category limit above to start tracking your spending.</div>`}</div>
   </section>`;
 }
 
@@ -549,6 +560,12 @@ document.addEventListener('click', e => {
   else if (a === 'select-page') { const visible = currentVisibleTaskIds(); visible.forEach(id => el.checked ? ui.selectedTaskIds.add(id) : ui.selectedTaskIds.delete(id)); render(); }
   else if (a === 'delete-selected') deleteSelectedTasks();
   else if (a === 'export-month') exportMonthReport($('#export-month')?.value);
+  else if (a === 'budget-expand') {
+    const open = el.getAttribute('aria-expanded') !== 'true';
+    el.setAttribute('aria-expanded', String(open));
+    el.closest('.budget-row').querySelector('.budget-items').hidden = !open;
+    ui.openBudgets[open ? 'add' : 'delete'](el.dataset.key);
+  }
   else if (a === 'delete-budget') { const month = el.dataset.month, category = canonicalExpenseCategory(el.dataset.category); if (state.settings.monthlyBudgets?.[month]?.[category] && confirm(`Remove the ${category} budget for ${month}?`)) { delete state.settings.monthlyBudgets[month][category]; if (!Object.keys(state.settings.monthlyBudgets[month]).length) delete state.settings.monthlyBudgets[month]; save(); render(); toast(`${category} budget removed`); } }
   else if (a === 'analyze-data') analyzePersonalData(el);
   else if (a === 'pager') { ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.dataset.day; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render(); }

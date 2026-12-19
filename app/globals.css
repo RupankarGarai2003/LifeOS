@@ -273,3 +273,25 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .budget-edit{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
 .budget-edit .field.sm{width:96px}
 .budget-row-head .budget-remove[data-act="edit-budget"]{font-size:13px}
+
+/* compact item rows */
+.item-list{gap:4px;max-height:none}
+.budget-items .item-list{max-height:none}
+.item-panel .item-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
+@media(max-width:800px){.item-panel .item-list{grid-template-columns:1fr}}
+.item-row summary{gap:4px;padding:7px 10px}
+.item-name{font-size:12px}
+.item-count{font-size:10px;padding:0 7px}
+.item-top b{font-size:12px}
+.item-bar{height:4px}
+.item-detail{padding:0 10px 8px}
+.item-detail>small{display:block;margin-bottom:2px;font-size:11px;color:var(--muted)}
+.item-dates{padding:0;max-height:160px;overflow-y:auto}
+.item-more{display:block;margin:8px auto 0}
+.item-panel .donut-layout{margin-bottom:10px}
+
+/* two-column item list, no bars */
+.item-bar{display:none}
+.item-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-items:start}
+.item-row summary{padding:9px 10px}
+@media(max-width:700px){.item-list,.item-panel .item-list{grid-template-columns:1fr}}

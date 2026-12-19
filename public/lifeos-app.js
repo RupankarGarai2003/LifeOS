@@ -93,7 +93,7 @@ function load() {
   return seed();
 }
 let state = load();
-let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), openBudgets: new Set(), budgetView: 'items', editingBudget: '', finSearch: '', lastDay: today() };
+let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), openBudgets: new Set(), budgetView: 'items', itemsAll: new Set(), editingBudget: '', finSearch: '', lastDay: today() };
 const PAGE_SIZE = 10;
 let currentUser = null, cloudTimer = null, cloudUnsub = null, authMode = 'signin', applyingCloud = false, lastSynced = '', pendingRemoteRender = false, authLoadSeq = 0, cloudWriteChain = Promise.resolve();
 let lastSnapshot = null, aiServerOff = false;
@@ -142,13 +142,16 @@ function categoryDonut(list) {
   return donutFromEntries(cats.map(([name, value]) => ({ name: optionLabel(name), value })), { aria: 'Expense category distribution' });
 }
 /* Item breakdown: "Chicken ×5 · ₹100 · 24%" with a donut, bars and every occurrence */
-function itemBreakdown(expenses, categoryLabel = '') {
-  const groups = groupExpensesByItem(expenses, categoryLabel), total = groups.reduce((n, g) => n + g.total, 0);
+function itemBreakdown(expenses, categoryLabel = '', scope = 'month', limit = 6) {
+  const all = groupExpensesByItem(expenses, categoryLabel), total = all.reduce((n, g) => n + g.total, 0);
   if (!total) return '<p>No spending to break down yet.</p>';
-  const max = groups[0].total || 1;
-  const donut = groups.length > 1 ? donutFromEntries(groups.map(g => ({ name: g.label, value: g.total, sub: `×${g.count}` })), { aria: 'Spending by item', detail: true, maxLegend: 6 }) : '';
-  const rows = groups.map((g, i) => `<details class="item-row"><summary><div class="item-top"><span class="item-name"><i style="background:${DONUT_PALETTE[i % DONUT_PALETTE.length]}"></i>${esc(g.label)}</span><span class="item-count">×${g.count}</span><b>${money(g.total)}</b><small class="item-pct">${Math.round(g.total / total * 1000) / 10}%</small></div><div class="item-bar"><i style="width:${g.total / max * 100}%;background:${DONUT_PALETTE[i % DONUT_PALETTE.length]}"></i></div><small class="item-meta">${g.count} time${g.count === 1 ? '' : 's'} · avg ${money(g.avg)} · last ${esc(fmtDay(g.last))}</small></summary><ul class="item-dates">${g.entries.map(e => `<li><span>${esc(fmtDay(e.date))}${e.note ? ` · ${esc(e.note)}` : ''}</span><b>${money(e.amount)}</b></li>`).join('')}</ul></details>`).join('');
-  return `${donut}<div class="item-list">${rows}</div>`;
+  const groups = [...all.filter(g => g.key), ...all.filter(g => !g.key)];   // "No description" goes last
+  const colorOf = new Map(all.map((g, i) => [g.key, DONUT_PALETTE[i % DONUT_PALETTE.length]]));
+  const showAll = ui.itemsAll.has(scope), shown = showAll ? groups : groups.slice(0, limit);
+  const donut = all.length > 1 ? donutFromEntries(all.map(g => ({ name: g.label, value: g.total, sub: `×${g.count}` })), { aria: 'Spending by item', detail: true, maxLegend: 5 }) : '';
+  const rows = shown.map(g => { const c = colorOf.get(g.key); return `<details class="item-row"><summary><div class="item-top"><span class="item-name"><i style="background:${c}"></i>${esc(g.label)}</span><span class="item-count">×${g.count}</span><b>${money(g.total)}</b><small class="item-pct">${Math.round(g.total / total * 1000) / 10}%</small></div></summary><div class="item-detail"><small>avg ${money(g.avg)} · last ${esc(fmtDay(g.last))}</small><ul class="item-dates">${g.entries.map(e => `<li><span>${esc(fmtDay(e.date))}${e.note ? ` · ${esc(e.note)}` : ''}</span><b>${money(e.amount)}</b></li>`).join('')}</ul></div></details>`; }).join('');
+  const more = groups.length > limit ? `<button type="button" class="link-btn item-more" data-act="items-more" data-scope="${esc(scope)}">${showAll ? 'Show top ' + limit : `Show all ${groups.length} items`}</button>` : '';
+  return `${donut}<div class="item-list">${rows}</div>${more}`;
 }
 function monthlyMetrics(month) {
   const tx = state.transactions.filter(t => t.date.slice(0, 7) === month);
@@ -381,7 +384,7 @@ function budgetItems(category, transactions, open) {
     return `<li><div><span>${esc(t.note || category)}</span><small>${esc(fmtDay(t.date))}</small></div><div><b>${money(amount)}</b><small>${share}%</small></div></li>`;
   }).join('');
   const tabs = `<div class="item-tabs" role="tablist"><button type="button" class="${view === 'items' ? 'on' : ''}" data-act="budget-view" data-view="items">By item</button><button type="button" class="${view === 'entries' ? 'on' : ''}" data-act="budget-view" data-view="entries">All entries</button></div>`;
-  const body = !items.length ? '<p>No spending in this category yet.</p>' : view === 'items' ? itemBreakdown(items, category) : `<ul>${list}</ul>`;
+  const body = !items.length ? '<p>No spending in this category yet.</p>' : view === 'items' ? itemBreakdown(items, category, category, 5) : `<ul>${list}</ul>`;
   return `<div class="budget-items" ${open ? '' : 'hidden'}>${items.length ? tabs : ''}${body}</div>`;
 }
 function monthlyBudgetPanel(month, transactions) {
@@ -441,7 +444,7 @@ function financePage() {
   + `<div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>`
   + monthlyBudgetPanel(k.slice(0, 7), state.transactions.filter(t => t.date.slice(0, 7) === k.slice(0, 7)))
   + (() => { const month = k.slice(0, 7), m = monthlyMetrics(month); return `<section class="panel chart-panel finance-analytics"><div class="panel-head"><div><div class="panel-title">${esc(month)} · monthly analytics</div><small class="muted">Based on all transactions recorded in this month</small></div><span class="analytics-pill">${m.tx.length} transactions</span></div><div class="grid stats-grid three mini-stats">${stat('Month income', money(m.income), 'All income entries', 'good')}${stat('Month expenses', money(m.expense), 'All expense entries')}${stat('Net savings', money(m.net), m.savingsRate === null ? 'Add income to calculate savings rate' : `Savings rate ${m.savingsRate}%`, m.net >= 0 ? 'good' : 'bad')}</div><div class="grid analytics-grid"><div><div class="panel-title">Income vs expenses · last 14 days</div>${cashflowChart(14, k)}</div><div><div class="panel-title">Monthly expense mix</div>${categoryDonut(m.tx)}</div></div></section>`; })()
-  + (() => { const expenses = state.transactions.filter(t => t.date.slice(0, 7) === k.slice(0, 7) && canonicalTransactionType(t.type) === 'expense'); return `<section class="panel chart-panel item-panel"><div class="panel-head"><div><div class="panel-title">${esc(k.slice(0, 7))} · spending by item</div><small class="muted">Same items grouped together — how many times and how much (tap an item for every date)</small></div><span class="analytics-pill">${expenses.length} expenses</span></div>${itemBreakdown(expenses)}</section>`; })()
+  + (() => { const expenses = state.transactions.filter(t => t.date.slice(0, 7) === k.slice(0, 7) && canonicalTransactionType(t.type) === 'expense'); return `<section class="panel chart-panel item-panel"><div class="panel-head"><div><div class="panel-title">${esc(k.slice(0, 7))} · spending by item</div><small class="muted">Same items grouped together — how many times and how much (tap an item for every date)</small></div><span class="analytics-pill">${expenses.length} expenses</span></div>${itemBreakdown(expenses, '', 'month', 8)}</section>`; })()
   + `${lim > 0 && k === today() ? `<section class="panel"><div class="limit"><div class="bar ${spent > lim ? 'over' : ''}"><i style="width:${Math.min(100, spent / lim * 100)}%"></i></div><small>${money(spent)} of ${money(lim)} daily limit${spent > lim ? ' — exceeded' : ` — ${money(lim - spent)} left`}</small></div></section>` : ''}
   <section class="panel export-panel"><div class="panel-head"><div><div class="panel-title">Monthly data export</div><small class="muted">Export income and expense transactions only as an Excel-friendly CSV.</small></div></div><div class="export-controls"><label>Month <input class="field" type="month" id="export-month" value="${esc(k.slice(0, 7))}"></label><button class="secondary-btn" type="button" data-act="export-month">⬇ Export month data</button></div></section>
   <div class="grid dash-grid"><section class="panel"><div class="panel-title">By category</div>${cats.map(([c, v]) => `<div class="cmp"><span>${esc(c)}</span><div class="bar"><i style="width:${v / maxCat * 100}%"></i></div><b>${money(v)}</b></div>`).join('') || '<p class="muted">No spending to break down.</p>'}</section></div>`;
@@ -612,6 +615,7 @@ document.addEventListener('click', e => {
   else if (a === 'edit-tx') editTxModal(el.dataset.id);
   else if (a === 'del-task') deleteTask(el.dataset.id);
   else if (a === 'del-tx') deleteTx(el.dataset.id);
+  else if (a === 'items-more') { const sc = el.dataset.scope; ui.itemsAll[ui.itemsAll.has(sc) ? 'delete' : 'add'](sc); render(); }
   else if (a === 'edit-budget') { ui.editingBudget = el.dataset.key; render(); setTimeout(() => $('#edit-budget-form input')?.select(), 30); }
   else if (a === 'cancel-edit-budget') { ui.editingBudget = ''; render(); }
   else if (a === 'repeat-tx') { const t = state.transactions.find(x => x.id === el.dataset.id); if (t) { snapshot(); state.transactions.push(makeTx({ type: t.type, amount: t.amount, category: t.category, note: t.note, date: today() })); commit(); toast(`Added again today · ${t.note || t.category} ${money(t.amount)}`, { undo: true }); } }

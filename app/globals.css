@@ -295,3 +295,11 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .item-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-items:start}
 .item-row summary{padding:9px 10px}
 @media(max-width:700px){.item-list,.item-panel .item-list{grid-template-columns:1fr}}
+
+/* edit / delete buttons inside item and budget lists */
+.icon-btn.mini{width:24px;height:24px;min-width:24px;padding:0;font-size:12px;flex:none}
+.item-dates li{align-items:center}
+.item-dates li>span{margin-right:auto}
+.item-dates li .icon-btn{margin-left:2px}
+.budget-items li{align-items:center}
+.budget-items li>div.li-actions{display:flex;flex-direction:row;align-items:center;gap:2px;flex-shrink:0}

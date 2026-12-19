@@ -24,7 +24,7 @@ export default function Home() {
     window.__LIFEOS_FIREBASE_CONFIG__ = firebaseConfig as NonNullable<Window["__LIFEOS_FIREBASE_CONFIG__"]>;
     const script = document.createElement("script");
     script.type = "module";
-    script.src = "/lifeos-app.js";
+    script.src = "/lifeos-app.js?v=20261219";
     script.async = true;
     script.onerror = () => console.error("Could not load LIFEOS app script.");
     document.body.appendChild(script);

@@ -270,3 +270,6 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 #fin-search-results{margin-top:10px}#fin-search-results:empty{display:none}
 .search-summary{padding:8px 2px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.search-summary b{color:inherit}
 .budget-copy{margin:12px 0 0}
+.budget-edit{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.budget-edit .field.sm{width:96px}
+.budget-row-head .budget-remove[data-act="edit-budget"]{font-size:13px}

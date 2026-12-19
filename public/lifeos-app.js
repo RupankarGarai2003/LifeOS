@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS, canonicalExpenseCategory, canonicalIncomeCategory, canonicalTodoCategory, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount } from '/lifeos-logic.js';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS, canonicalExpenseCategory, canonicalIncomeCategory, canonicalTodoCategory, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem } from '/lifeos-logic.js';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -93,7 +93,7 @@ function load() {
   return seed();
 }
 let state = load();
-let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), openBudgets: new Set(), lastDay: today() };
+let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), openBudgets: new Set(), budgetView: 'items', finSearch: '', lastDay: today() };
 const PAGE_SIZE = 10;
 let currentUser = null, cloudTimer = null, cloudUnsub = null, authMode = 'signin', applyingCloud = false, lastSynced = '', pendingRemoteRender = false, authLoadSeq = 0, cloudWriteChain = Promise.resolve();
 let lastSnapshot = null, aiServerOff = false;
@@ -129,13 +129,26 @@ function cashflowChart(days = 14, end = today()) {
   const max = Math.max(1, ...rows.flatMap(r => [r.income, r.expense]));
   return `<div class="chart-legend"><span><i class="legend-dot income"></i>Income</span><span><i class="legend-dot expense"></i>Expense</span></div><div class="cashflow-chart" role="img" aria-label="Income and expenses for the last ${days} days">${rows.map(r => `<div class="chart-day" title="${esc(fmtDay(r.key))} · Income ${esc(money(r.income))} · Expense ${esc(money(r.expense))}"><div class="chart-pair"><i class="chart-bar income" style="height:${Math.max(r.income ? 3 : 0, r.income / max * 100)}%"></i><i class="chart-bar expense" style="height:${Math.max(r.expense ? 3 : 0, r.expense / max * 100)}%"></i></div><small>${esc(r.label)}</small></div>`).join('')}</div>`;
 }
+const DONUT_PALETTE = ['#6658e8','#1ca77a','#e59b43','#df626b','#3995c8','#9b6bd3','#6b879e','#c47c55'];
+function donutFromEntries(rows, { label = 'Total spent', aria = 'Distribution', maxLegend = 7, detail = false } = {}) {
+  const total = rows.reduce((n, r) => n + r.value, 0), palette = DONUT_PALETTE;
+  let cursor = 0;
+  const stops = rows.map((r, i) => { const start = cursor; cursor += r.value / total * 100; return `${palette[i % palette.length]} ${start}% ${cursor}%`; });
+  return `<div class="donut-layout"><div class="donut" style="background:conic-gradient(${stops.join(',')})" role="img" aria-label="${esc(aria)}"><div><strong>${money(total)}</strong><small>${esc(label)}</small></div></div><div class="donut-legend">${rows.slice(0, maxLegend).map((r, i) => `<div><span title="${esc(r.name)}"><i style="background:${palette[i % palette.length]}"></i>${esc(r.name)}${detail && r.sub ? `<em>${esc(r.sub)}</em>` : ''}</span><b>${Math.round(r.value / total * 100)}%</b></div>`).join('')}${rows.length > maxLegend ? `<small class="muted">+ ${rows.length - maxLegend} more</small>` : ''}</div></div>`;
+}
 function categoryDonut(list) {
   const cats = byCategory(list), total = cats.reduce((n, x) => n + x[1], 0);
   if (!total) return `<div class="chart-empty">No expenses recorded for this period yet.</div>`;
-  const palette = ['#6658e8','#1ca77a','#e59b43','#df626b','#3995c8','#9b6bd3','#6b879e','#c47c55'];
-  let cursor = 0;
-  const stops = cats.map(([name, value], i) => { const start = cursor; cursor += value / total * 100; return `${palette[i % palette.length]} ${start}% ${cursor}%`; });
-  return `<div class="donut-layout"><div class="donut" style="background:conic-gradient(${stops.join(',')})" role="img" aria-label="Expense category distribution"><div><strong>${money(total)}</strong><small>Total spent</small></div></div><div class="donut-legend">${cats.slice(0, 7).map(([name, value], i) => `<div><span><i style="background:${palette[i % palette.length]}"></i>${esc(optionLabel(name))}</span><b>${Math.round(value / total * 100)}%</b></div>`).join('')}${cats.length > 7 ? `<small class="muted">+ ${cats.length - 7} more categories</small>` : ''}</div></div>`;
+  return donutFromEntries(cats.map(([name, value]) => ({ name: optionLabel(name), value })), { aria: 'Expense category distribution' });
+}
+/* Item breakdown: "Chicken ×5 · ₹100 · 24%" with a donut, bars and every occurrence */
+function itemBreakdown(expenses, categoryLabel = '') {
+  const groups = groupExpensesByItem(expenses, categoryLabel), total = groups.reduce((n, g) => n + g.total, 0);
+  if (!total) return '<p>No spending to break down yet.</p>';
+  const max = groups[0].total || 1;
+  const donut = groups.length > 1 ? donutFromEntries(groups.map(g => ({ name: g.label, value: g.total, sub: `×${g.count}` })), { aria: 'Spending by item', detail: true, maxLegend: 6 }) : '';
+  const rows = groups.map((g, i) => `<details class="item-row"><summary><div class="item-top"><span class="item-name"><i style="background:${DONUT_PALETTE[i % DONUT_PALETTE.length]}"></i>${esc(g.label)}</span><span class="item-count">×${g.count}</span><b>${money(g.total)}</b><small class="item-pct">${Math.round(g.total / total * 1000) / 10}%</small></div><div class="item-bar"><i style="width:${g.total / max * 100}%;background:${DONUT_PALETTE[i % DONUT_PALETTE.length]}"></i></div><small class="item-meta">${g.count} time${g.count === 1 ? '' : 's'} · avg ${money(g.avg)} · last ${esc(fmtDay(g.last))}</small></summary><ul class="item-dates">${g.entries.map(e => `<li><span>${esc(fmtDay(e.date))}${e.note ? ` · ${esc(e.note)}` : ''}</span><b>${money(e.amount)}</b></li>`).join('')}</ul></details>`).join('');
+  return `${donut}<div class="item-list">${rows}</div>`;
 }
 function monthlyMetrics(month) {
   const tx = state.transactions.filter(t => t.date.slice(0, 7) === month);
@@ -255,7 +268,7 @@ const group = (title, list, tone = '') => list.length ? `<div class="group ${ton
 const empty = (icon, title, sub) => `<div class="empty"><div class="empty-icon">${icon}</div><strong>${title}</strong><p>${sub}</p></div>`;
 function txRow(t) {
   return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span></div></div>
-    <div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`;
+    <div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`;
 }
 
 /* ---------- Dashboard ---------- */
@@ -362,12 +375,14 @@ function budgetItems(category, transactions, open) {
   const items = transactions
     .filter(t => canonicalTransactionType(t.type) === 'expense' && canonicalExpenseCategory(t.category) === category)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
-  const total = items.reduce((n, t) => n + Number(t.amount || 0), 0);
+  const total = items.reduce((n, t) => n + Number(t.amount || 0), 0), view = ui.budgetView;
   const list = items.map(t => {
     const amount = Number(t.amount || 0), share = total ? Math.round(amount / total * 1000) / 10 : 0;
     return `<li><div><span>${esc(t.note || category)}</span><small>${esc(fmtDay(t.date))}</small></div><div><b>${money(amount)}</b><small>${share}%</small></div></li>`;
   }).join('');
-  return `<div class="budget-items" ${open ? '' : 'hidden'}>${list ? `<ul>${list}</ul>` : '<p>No spending in this category yet.</p>'}</div>`;
+  const tabs = `<div class="item-tabs" role="tablist"><button type="button" class="${view === 'items' ? 'on' : ''}" data-act="budget-view" data-view="items">By item</button><button type="button" class="${view === 'entries' ? 'on' : ''}" data-act="budget-view" data-view="entries">All entries</button></div>`;
+  const body = !items.length ? '<p>No spending in this category yet.</p>' : view === 'items' ? itemBreakdown(items, category) : `<ul>${list}</ul>`;
+  return `<div class="budget-items" ${open ? '' : 'hidden'}>${items.length ? tabs : ''}${body}</div>`;
 }
 function monthlyBudgetPanel(month, transactions) {
   const rawBudgets = state.settings.monthlyBudgets?.[month] || {};
@@ -387,10 +402,31 @@ function monthlyBudgetPanel(month, transactions) {
   const remaining = totalBudget - totalSpent;
   const categoryOptions = opts(EXPENSE_CATEGORIES);
   return `<section class="panel budget-panel"><div class="panel-head"><div><div class="panel-title">Monthly budgets</div><small class="muted">Set a spending limit for each expense category in ${esc(month)}.</small></div><span class="analytics-pill">${rows.length} categories</span></div>
+    ${Object.keys(state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}).length ? `<div class="budget-copy"><button class="secondary-btn compact" type="button" data-act="copy-budgets" data-month="${esc(month)}">⧉ Copy ${esc(prevMonthKey(month))} budgets</button></div>` : ''}
     <div class="budget-overview"><div><small>Total budget</small><strong>${money(totalBudget)}</strong></div><div><small>Spent against budgets</small><strong>${money(totalSpent)}</strong></div><div><small>${remaining >= 0 ? 'Remaining' : 'Over budget'}</small><strong class="${remaining < 0 ? 'budget-over' : 'budget-ok'}">${money(Math.abs(remaining))}</strong></div></div>
     <form id="budget-form" class="budget-form"><label>Expense category<select class="field" name="category" required>${categoryOptions}</select></label><label>Monthly limit<input class="field" name="amount" type="number" min="1" step="0.01" required placeholder="e.g. 5000"></label><button class="primary-btn compact" type="submit">Save budget</button></form>
     <div class="budget-list">${rows.length ? rows.map(([category, amount]) => { const spent = spentByCategory[category] || 0, pct = Math.min(100, spent / amount * 100), over = spent > amount, key = `${month}|${category}`, open = ui.openBudgets.has(key); return `<div class="budget-row"><div class="budget-row-head"><button class="budget-toggle" type="button" data-act="budget-expand" data-key="${esc(key)}" aria-expanded="${open}"><strong>${esc(optionLabel(category))}</strong><i aria-hidden="true">▾</i></button><span>${money(spent)} / ${money(amount)}</span><button class="icon-btn budget-remove" type="button" data-act="delete-budget" data-month="${esc(month)}" data-category="${esc(category)}" aria-label="Remove ${esc(category)} budget" title="Remove budget">×</button></div><div class="budget-track ${over ? 'over' : ''}"><i style="width:${pct}%"></i></div><small class="${over ? 'budget-over' : 'muted'}">${over ? `Over by ${money(spent - amount)}` : `${Math.round(spent / amount * 100)}% used · ${money(amount - spent)} left`}</small>${budgetItems(category, transactions, open)}</div>`; }).join('') : `<div class="budget-empty">No monthly budgets yet. Add a category limit above to start tracking your spending.</div>`}</div>
   </section>`;
+}
+
+/* ---------- quick-entry helpers ---------- */
+function noteSuggestions(limit = 80) {
+  const m = new Map();
+  state.transactions.forEach(t => { const n = String(t.note || '').trim(); if (n) { const k = n.toLowerCase(); m.set(k, { n, c: (m.get(k)?.c || 0) + 1 }); } });
+  return [...m.values()].sort((a, b) => b.c - a.c).slice(0, limit).map(x => x.n);
+}
+function lastTxWithNote(note) {
+  const k = String(note || '').trim().toLowerCase(); if (!k) return null;
+  return state.transactions.filter(t => String(t.note || '').trim().toLowerCase() === k).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0] || null;
+}
+const prevMonthKey = month => { const [y, m] = month.split('-').map(Number); const d = new Date(y, m - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+function searchResults(q) {
+  q = String(q || '').trim().toLowerCase();
+  if (!q) return '';
+  const hits = state.transactions.filter(t => `${t.note || ''} ${t.category} ${t.amount} ${t.date}`.toLowerCase().includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  if (!hits.length) return `<div class="chart-empty">No transactions match “${esc(q)}”.</div>`;
+  const spent = sum(hits, 'expense'), earned = sum(hits, 'income');
+  return `<div class="search-summary"><b>${hits.length}</b> match${hits.length === 1 ? '' : 'es'} · spent ${money(spent)}${earned ? ` · income ${money(earned)}` : ''}</div>${hits.slice(0, 50).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button></div>`).join('')}${hits.length > 50 ? `<small class="muted">Showing the latest 50 of ${hits.length}.</small>` : ''}`;
 }
 
 /* ---------- Finance ---------- */
@@ -400,10 +436,12 @@ function financePage() {
   const cmp = `vs previous day ${money(other)}`;
   return head('Finance', `Transactions · ${fmtDay(k)}`, '')
   + `<div class="toolbar">${pager('fin', day)}<form id="limit-form" class="limit-form"><label>Daily limit <input class="field sm" name="limit" type="number" min="0" step="1" value="${lim || ''}" placeholder="off"></label><button class="secondary-btn compact" type="submit">Set</button></form></div>`
+  + `<section class="panel search-panel"><input class="field" id="fin-search" type="search" placeholder="🔍 Search all transactions — e.g. chicken, petrol, 250" value="${esc(ui.finSearch || '')}" autocomplete="off"><div id="fin-search-results">${searchResults(ui.finSearch)}</div></section>`
   + `<section class="panel list-panel finance-transactions"><div class="panel-head"><div><div class="panel-title">${esc(fmtDay(k))} transactions</div><small class="muted">${allTransactions.length} entries for this date</small></div><button class="primary-btn compact" type="button" data-act="add-tx">＋ Transaction</button></div>${list.map(txRow).join('') || empty('₹', 'No transactions for this date', 'Choose another date or add a transaction.')}${listPagination('fin', ui.finPage, allTransactions.length)}</section>`
   + `<div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>`
   + monthlyBudgetPanel(k.slice(0, 7), state.transactions.filter(t => t.date.slice(0, 7) === k.slice(0, 7)))
   + (() => { const month = k.slice(0, 7), m = monthlyMetrics(month); return `<section class="panel chart-panel finance-analytics"><div class="panel-head"><div><div class="panel-title">${esc(month)} · monthly analytics</div><small class="muted">Based on all transactions recorded in this month</small></div><span class="analytics-pill">${m.tx.length} transactions</span></div><div class="grid stats-grid three mini-stats">${stat('Month income', money(m.income), 'All income entries', 'good')}${stat('Month expenses', money(m.expense), 'All expense entries')}${stat('Net savings', money(m.net), m.savingsRate === null ? 'Add income to calculate savings rate' : `Savings rate ${m.savingsRate}%`, m.net >= 0 ? 'good' : 'bad')}</div><div class="grid analytics-grid"><div><div class="panel-title">Income vs expenses · last 14 days</div>${cashflowChart(14, k)}</div><div><div class="panel-title">Monthly expense mix</div>${categoryDonut(m.tx)}</div></div></section>`; })()
+  + (() => { const expenses = state.transactions.filter(t => t.date.slice(0, 7) === k.slice(0, 7) && canonicalTransactionType(t.type) === 'expense'); return `<section class="panel chart-panel item-panel"><div class="panel-head"><div><div class="panel-title">${esc(k.slice(0, 7))} · spending by item</div><small class="muted">Same items grouped together — how many times and how much (tap an item for every date)</small></div><span class="analytics-pill">${expenses.length} expenses</span></div>${itemBreakdown(expenses)}</section>`; })()
   + `${lim > 0 && k === today() ? `<section class="panel"><div class="limit"><div class="bar ${spent > lim ? 'over' : ''}"><i style="width:${Math.min(100, spent / lim * 100)}%"></i></div><small>${money(spent)} of ${money(lim)} daily limit${spent > lim ? ' — exceeded' : ` — ${money(lim - spent)} left`}</small></div></section>` : ''}
   <section class="panel export-panel"><div class="panel-head"><div><div class="panel-title">Monthly data export</div><small class="muted">Export income and expense transactions only as an Excel-friendly CSV.</small></div></div><div class="export-controls"><label>Month <input class="field" type="month" id="export-month" value="${esc(k.slice(0, 7))}"></label><button class="secondary-btn" type="button" data-act="export-month">⬇ Export month data</button></div></section>
   <div class="grid dash-grid"><section class="panel"><div class="panel-title">By category</div>${cats.map(([c, v]) => `<div class="cmp"><span>${esc(c)}</span><div class="bar"><i style="width:${v / maxCat * 100}%"></i></div><b>${money(v)}</b></div>`).join('') || '<p class="muted">No spending to break down.</p>'}</section></div>`;
@@ -481,7 +519,7 @@ function addTxModal() {
   openModal(`<form id="tx-form"><h2>Add transaction</h2><p class="muted">Review the details, then confirm to save this transaction.</p>
     <div class="row2"><label>Type<select class="field" name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Date<input class="field" type="date" name="date" value="${esc(date)}" required></label></div>
     <label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required></label>
-    <label>Description<input class="field" name="note" placeholder="What was this transaction for?"></label>
+    <label>Description<input class="field" name="note" list="tx-notes" autocomplete="off" placeholder="What was this transaction for?"></label><datalist id="tx-notes">${noteSuggestions().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
     <label>Category<select class="field" name="category" id="tx-category"><option value="">✨ Auto (AI)</option>${opts(EXPENSE_CATEGORIES)}</select></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add transaction</button></div></form>`);
 }
@@ -566,6 +604,7 @@ document.addEventListener('click', e => {
     el.closest('.budget-row').querySelector('.budget-items').hidden = !open;
     ui.openBudgets[open ? 'add' : 'delete'](el.dataset.key);
   }
+  else if (a === 'budget-view') { ui.budgetView = el.dataset.view === 'entries' ? 'entries' : 'items'; render(); }
   else if (a === 'delete-budget') { const month = el.dataset.month, category = canonicalExpenseCategory(el.dataset.category); if (state.settings.monthlyBudgets?.[month]?.[category] && confirm(`Remove the ${category} budget for ${month}?`)) { delete state.settings.monthlyBudgets[month][category]; if (!Object.keys(state.settings.monthlyBudgets[month]).length) delete state.settings.monthlyBudgets[month]; save(); render(); toast(`${category} budget removed`); } }
   else if (a === 'analyze-data') analyzePersonalData(el);
   else if (a === 'pager') { ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.dataset.day; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render(); }
@@ -573,6 +612,8 @@ document.addEventListener('click', e => {
   else if (a === 'edit-tx') editTxModal(el.dataset.id);
   else if (a === 'del-task') deleteTask(el.dataset.id);
   else if (a === 'del-tx') deleteTx(el.dataset.id);
+  else if (a === 'repeat-tx') { const t = state.transactions.find(x => x.id === el.dataset.id); if (t) { snapshot(); state.transactions.push(makeTx({ type: t.type, amount: t.amount, category: t.category, note: t.note, date: today() })); commit(); toast(`Added again today · ${t.note || t.category} ${money(t.amount)}`, { undo: true }); } }
+  else if (a === 'copy-budgets') { const month = el.dataset.month, prev = state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}; state.settings.monthlyBudgets ||= {}; state.settings.monthlyBudgets[month] ||= {}; let n = 0; Object.entries(prev).forEach(([c, v]) => { if (!state.settings.monthlyBudgets[month][c]) { state.settings.monthlyBudgets[month][c] = v; n++; } }); save(); render(); toast(n ? `Copied ${n} budget${n === 1 ? '' : 's'} from ${prevMonthKey(month)}` : 'Nothing new to copy'); }
   else if (a === 'close-modal') closeModal();
 });
 document.addEventListener('change', e => { const el = e.target.closest('[data-act="toggle"]'); if (el) toggleTask(el.dataset.id, el.checked); });
@@ -582,6 +623,16 @@ document.addEventListener('change', e => {
   if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">✨ Auto (AI)</option>' + opts(typeSelect.value === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES); return; }
   const el = e.target.closest('.date-pager'); if (!el || !/^\d{4}-\d\d-\d\d$/.test(el.value)) return;
   ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
+});
+document.addEventListener('input', e => {
+  const search = e.target.closest('#fin-search');
+  if (search) { ui.finSearch = search.value; const box = $('#fin-search-results'); if (box) box.innerHTML = searchResults(ui.finSearch); return; }
+  const note = e.target.closest('#tx-form [name="note"]');
+  if (note) {
+    const form = note.form, last = lastTxWithNote(note.value); if (!last || last.type !== form.elements.type.value) return;
+    if (!form.elements.amount.value) form.elements.amount.value = last.amount;
+    if (!form.elements.category.value) form.elements.category.value = last.category;
+  }
 });
 document.addEventListener('submit', async e => {
   const f = e.target; if (!f.id || ['auth-form','signup-form'].includes(f.id)) return;

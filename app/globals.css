@@ -239,3 +239,34 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .budget-items small{font-size:11px;color:var(--muted)}
 .budget-items li>div:last-child small{padding:1px 7px;border:1px solid var(--line);border-radius:99px;font-variant-numeric:tabular-nums}
 .budget-items p{margin:0;font-size:12px;color:var(--muted)}
+
+/* ---------- item / keyword breakdown ---------- */
+.item-tabs{display:inline-flex;gap:4px;margin:0 0 12px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
+.item-tabs button{padding:5px 12px;border:0;border-radius:8px;background:none;color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.item-tabs button.on{background:var(--surface);color:inherit;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.item-list{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto}
+.item-panel .item-list{max-height:none;margin-top:14px}
+.budget-items .donut-layout{margin:0 0 12px}
+.donut-legend em{font-style:normal;color:var(--muted);margin-left:4px}
+.item-row{border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.item-row summary{display:grid;gap:6px;padding:10px 12px;cursor:pointer;list-style:none}
+.item-row summary::-webkit-details-marker{display:none}
+.item-top{display:flex;align-items:center;gap:8px}
+.item-name{display:flex;align-items:center;gap:7px;margin-right:auto;min-width:0;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.item-name i{width:8px;height:8px;border-radius:50%;flex:none}
+.item-count{padding:1px 8px;border-radius:99px;background:var(--surface);border:1px solid var(--line);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
+.item-top b{font-size:13px;font-variant-numeric:tabular-nums}
+.item-pct{min-width:38px;text-align:right;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.item-bar{height:6px;border-radius:99px;background:var(--surface);overflow:hidden}
+.item-bar i{display:block;height:100%;border-radius:99px}
+.item-meta{font-size:11px;color:var(--muted)}
+.item-dates{list-style:none;margin:0;padding:0 12px 10px;display:block;max-height:none;overflow:visible}
+.item-dates li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border:0;border-top:1px dashed var(--line);border-radius:0;background:none;font-size:12px;color:var(--muted)}
+.budget-items .item-dates li{padding:6px 0;background:none;border:0;border-top:1px dashed var(--line);border-radius:0}
+.item-dates b{font-size:12px;color:inherit}
+
+/* ---------- quick entry: search, repeat, copy budgets ---------- */
+.search-panel{margin:0 0 16px}.search-panel .field{width:100%}
+#fin-search-results{margin-top:10px}#fin-search-results:empty{display:none}
+.search-summary{padding:8px 2px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.search-summary b{color:inherit}
+.budget-copy{margin:12px 0 0}

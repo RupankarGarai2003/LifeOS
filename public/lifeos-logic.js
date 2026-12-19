@@ -226,3 +226,55 @@ export function localClassify(raw, t0 = todayKey()) {
   const category = pick(TODO_MAP, raw, 'Personal');
   return { kind, confidence, todoTitle: todoTitle || cap(String(raw).trim()), txNote: txNote || cap(String(raw).trim()), amount: amt?.amount || 0, category, txCategory, due, repeat: rec?.repeat || 'None', priority, source: 'local' };
 }
+
+/* ---------- item / keyword grouping for expense notes ---------- */
+const ITEM_STOP = new Set(['for', 'the', 'a', 'an', 'at', 'from', 'of', 'to', 'in', 'on', 'my', 'some', 'bought', 'buy', 'ate', 'eat', 'paid', 'pay', 'bill', 'rs', 'inr', 'rupees', 'rupee', 'kg', 'gm', 'g', 'gram', 'grams', 'ml', 'l', 'ltr', 'litre', 'liter', 'pcs', 'pc', 'piece', 'pieces', 'plate', 'packet']);
+const singular = w => (w.length > 3 && w.endsWith('ies')) ? w.slice(0, -3) + 'y' : (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us')) ? w.slice(0, -1) : w;
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return 2;
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+/* Items are separated by commas only. "Buiskit, jhal muri" -> [{key:'buiskit',label:'Buiskit'},{key:'jhal muri',label:'Jhal muri'}]; empty/generic note -> [] */
+export function extractItemKeywords(note, category = '') {
+  const cat = String(category || '').toLowerCase().trim();
+  const parts = String(note || '').toLowerCase().split(/,/);
+  const out = [], seen = new Set();
+  parts.forEach(part => {
+    const words = part.replace(/[₹$]/g, ' ').replace(/\d+([.,]\d+)?/g, ' ').replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(w => w && !ITEM_STOP.has(w)).map(singular);
+    const key = words.join(' ').trim();
+    if (!key || key === cat || key === singular(cat) || seen.has(key)) return;
+    seen.add(key);
+    out.push({ key, label: key.charAt(0).toUpperCase() + key.slice(1) });
+  });
+  return out;
+}
+/* Group expense transactions by item keyword: count, total, average, first/last date and every occurrence. */
+export function groupExpensesByItem(list, categoryLabel = '') {
+  const groups = new Map();
+  const add = (key, label, t, amount) => {
+    if (!groups.has(key)) groups.set(key, { key, label, count: 0, total: 0, entries: [] });
+    const g = groups.get(key); g.count += 1; g.total += amount; g.entries.push({ id: t.id, date: t.date, amount, note: t.note || '' });
+  };
+  list.forEach(t => {
+    const amount = Number(t.amount || 0), kws = extractItemKeywords(t.note, t.category || categoryLabel);
+    if (!kws.length) { add('', 'No description', t, amount); return; }
+    kws.forEach(k => add(k.key, k.label, t, amount / kws.length));
+  });
+  // merge small typos (chiken -> chicken): the more frequent spelling wins
+  const keys = [...groups.keys()].filter(Boolean).sort((a, b) => groups.get(b).count - groups.get(a).count || b.length - a.length);
+  keys.forEach((k, i) => {
+    if (!groups.has(k) || k.length < 5) return;
+    keys.slice(i + 1).forEach(other => {
+      if (!groups.has(other) || other.length < 5 || editDistance(k, other) > 1) return;
+      const a = groups.get(k), b = groups.get(other);
+      a.count += b.count; a.total += b.total; a.entries.push(...b.entries); groups.delete(other);
+    });
+  });
+  return [...groups.values()].map(g => {
+    g.entries.sort((x, y) => y.date.localeCompare(x.date));
+    return { ...g, total: Math.round(g.total * 100) / 100, avg: Math.round(g.total / g.count * 100) / 100, last: g.entries[0].date, first: g.entries[g.entries.length - 1].date };
+  }).sort((a, b) => b.total - a.total || b.count - a.count);
+}

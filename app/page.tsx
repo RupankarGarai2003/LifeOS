@@ -24,7 +24,7 @@ export default function Home() {
     window.__LIFEOS_FIREBASE_CONFIG__ = firebaseConfig as NonNullable<Window["__LIFEOS_FIREBASE_CONFIG__"]>;
     const script = document.createElement("script");
     script.type = "module";
-    script.src = "/lifeos-app.js?v=20261219";
+    script.src = "/lifeos-app.js?v=20261227";
     script.async = true;
     script.onerror = () => console.error("Could not load LIFEOS app script.");
     document.body.appendChild(script);
@@ -91,6 +91,7 @@ const BODY_MARKUP = `
       <button class="nav-item active" data-page="dashboard"><span>◫</span> Dashboard</button>
       <button class="nav-item" data-page="todo"><span>✓</span> Todo <b id="task-nav-count">0</b></button>
       <button class="nav-item" data-page="finance"><span>₹</span> Finance</button>
+      <button class="nav-item" data-page="categories"><span>▦</span> Categories</button>
     </nav>
     <div class="sidebar-bottom">
       <button class="secondary-btn compact block" id="export-btn" type="button">⬇ Export backup</button>

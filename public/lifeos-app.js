@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, TODO_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, REPEATS, canonicalExpenseCategory, canonicalIncomeCategory, canonicalTodoCategory, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem } from '/lifeos-logic.js?v=20261219';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory } from '/lifeos-logic.js?v=20261227';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -28,7 +28,7 @@ const dueLabel = k => !k ? 'No date' : k === today() ? 'Today' : k === yesterday
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 
 /* ---------- state ---------- */
-const seed = () => ({ version: 2, settings: { theme: 'light', currency: 'INR', dailyLimit: 0 }, tasks: [], transactions: [] });
+const seed = () => ({ version: 2, settings: { theme: 'light', currency: 'INR', dailyLimit: 0, categories: defaultCategories() }, tasks: [], transactions: [] });
 function normalize(x) {
   const base = seed();
   if (!x || typeof x !== 'object' || Array.isArray(x)) return base;
@@ -37,6 +37,7 @@ function normalize(x) {
     return ({ none: 'None', norepeat: 'None', daily: 'Daily', everyday: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly', monthly: 'Monthly' })[key] || 'None';
   };
   const normalizePriority = value => ({ high: 'High', medium: 'Medium', normal: 'Medium', low: 'Low' })[String(value ?? '').trim().toLowerCase()] || 'Medium';
+  const categories = cleanCategories(x.settings?.categories);
   const tasks = (Array.isArray(x.tasks) ? x.tasks : []).filter(t => t && typeof t === 'object').map(t => {
     const repeat = normalizeRepeat(t.repeat);
     const due = isValidDateKey(t.due) ? t.due : '';
@@ -46,7 +47,7 @@ function normalize(x) {
     const id = String(t.id || uid());
     return {
       id, title: String(t.title || 'Untitled').slice(0, 140), due,
-      priority: normalizePriority(t.priority), category: canonicalTodoCategory(t.category),
+      priority: normalizePriority(t.priority), category: resolveCategory(categories.todo, 'todo', t.category),
       repeat, seriesId: repeat !== 'None' ? String(t.seriesId || `legacy-${id}`) : '', notes: String(t.notes || ''),
       done, completedAt, completedTs: String(t.completedTs || ''), createdAt: String(t.createdAt || '')
     };
@@ -55,7 +56,7 @@ function normalize(x) {
     const type = canonicalTransactionType(t.type), amount = Number(t.amount);
     if (!type || !Number.isFinite(amount) || amount <= 0 || !isValidDateKey(t.date)) return null;
     const rawCategory = String(t.category || 'Other');
-    return { id: String(t.id || uid()), type, amount, category: type === 'expense' ? canonicalExpenseCategory(rawCategory) : canonicalIncomeCategory(rawCategory), date: t.date, note: String(t.note || ''), createdAt: String(t.createdAt || '') };
+    return { id: String(t.id || uid()), type, amount, category: resolveCategory(categories[type], type, rawCategory), date: t.date, note: String(t.note || ''), createdAt: String(t.createdAt || '') };
   }).filter(Boolean);
 
   const monthlyBudgets = {};
@@ -64,7 +65,7 @@ function normalize(x) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !entries || typeof entries !== 'object' || Array.isArray(entries)) return;
     monthlyBudgets[month] = {};
     Object.entries(entries).forEach(([category, rawAmount]) => {
-      const value = Number(rawAmount && typeof rawAmount === 'object' ? rawAmount.limit : rawAmount), canonical = canonicalExpenseCategory(category);
+      const value = Number(rawAmount && typeof rawAmount === 'object' ? rawAmount.limit : rawAmount), canonical = resolveCategory(categories.expense, 'expense', category);
       if (!Number.isFinite(value) || value <= 0) return;
       monthlyBudgets[month][canonical] = Math.max(monthlyBudgets[month][canonical] || 0, value);
     });
@@ -75,7 +76,7 @@ function normalize(x) {
   if (Array.isArray(x.budgets)) {
     monthlyBudgets[currentMonth] ||= {};
     x.budgets.forEach(item => {
-      const category = canonicalExpenseCategory(item?.category), value = Number(item?.limit ?? item?.amount);
+      const category = resolveCategory(categories.expense, 'expense', item?.category), value = Number(item?.limit ?? item?.amount);
       if (Number.isFinite(value) && value > 0) monthlyBudgets[currentMonth][category] = Math.max(monthlyBudgets[currentMonth][category] || 0, value);
     });
     if (!Object.keys(monthlyBudgets[currentMonth]).length) delete monthlyBudgets[currentMonth];
@@ -83,7 +84,12 @@ function normalize(x) {
   let currency = String(x.settings?.currency || base.settings.currency).toUpperCase();
   try { new Intl.NumberFormat('en-IN', { style: 'currency', currency }); } catch { currency = 'INR'; }
   const dailyLimit = Number(x.settings?.dailyLimit);
-  return { version: 2, settings: { ...base.settings, ...(x.settings || {}), currency, theme: x.settings?.theme === 'dark' ? 'dark' : 'light', dailyLimit: Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 0, monthlyBudgets }, tasks, transactions };
+  // Any category still in use gets listed, so it can be edited or deleted.
+  const adopt = (type, name) => { if (!categories[type].some(c => c.name === name)) categories[type].push({ name, icon: '📌' }); };
+  tasks.forEach(t => adopt('todo', t.category));
+  transactions.forEach(t => adopt(t.type, t.category));
+  Object.values(monthlyBudgets).forEach(month => Object.keys(month).forEach(name => adopt('expense', name)));
+  return { version: 2, settings: { ...base.settings, ...(x.settings || {}), currency, theme: x.settings?.theme === 'dark' ? 'dark' : 'light', dailyLimit: Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 0, monthlyBudgets, categories }, tasks, transactions };
 }
 function load() {
   try {
@@ -93,7 +99,7 @@ function load() {
   return seed();
 }
 let state = load();
-let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), openBudgets: new Set(), budgetView: 'items', itemsAll: new Set(), editingBudget: '', finSearch: '', lastDay: today() };
+let ui = { page: 'dashboard', todoTab: 'due', todoDay: today(), finDay: today(), todoPage: 1, finPage: 1, selectedTaskIds: new Set(), openBudgets: new Set(), budgetView: 'items', itemsAll: new Set(), editingBudget: '', catTab: 'todo', editingCat: '', finSearch: '', lastDay: today() };
 const PAGE_SIZE = 10;
 let currentUser = null, cloudTimer = null, cloudUnsub = null, authMode = 'signin', applyingCloud = false, lastSynced = '', pendingRemoteRender = false, authLoadSeq = 0, cloudWriteChain = Promise.resolve();
 let lastSnapshot = null, aiServerOff = false;
@@ -107,8 +113,16 @@ function save() {
 }
 /* any change: roll recurring tasks forward, persist, redraw */
 function commit() { ensureRecurring(state.tasks, today(), uid); save(); render(); }
-const snapshot = () => { lastSnapshot = JSON.stringify({ tasks: state.tasks, transactions: state.transactions }); };
-function undo() { if (!lastSnapshot) return; const s = JSON.parse(lastSnapshot); state.tasks = s.tasks; state.transactions = s.transactions; lastSnapshot = null; commit(); }
+const snapshot = (withCategories = false) => { lastSnapshot = JSON.stringify({ tasks: state.tasks, transactions: state.transactions, ...(withCategories ? { categories: state.settings.categories, monthlyBudgets: state.settings.monthlyBudgets || {} } : {}) }); };
+function undo() { if (!lastSnapshot) return; const s = JSON.parse(lastSnapshot); state.tasks = s.tasks; state.transactions = s.transactions; if (s.categories) { state.settings.categories = s.categories; state.settings.monthlyBudgets = s.monthlyBudgets; } lastSnapshot = null; commit(); }
+
+/* ---------- categories ---------- */
+const catList = type => state.settings.categories[type];
+const catNames = type => catList(type).map(c => c.name);
+const expenseCat = value => resolveCategory(catList('expense'), 'expense', value);
+const newCat = (type, value) => pickCategory(catList(type), type, value);
+const catLabel = (type, name) => `${catList(type).find(c => c.name === name)?.icon || '📌'} ${name}`;
+const catOpts = (type, sel) => catList(type).map(c => `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(`${c.icon} ${c.name}`)}</option>`).join('');
 
 /* ---------- selectors ---------- */
 const dayKey = which => isValidDateKey(which) ? which : (which === 'yesterday' ? yesterday() : today());
@@ -119,7 +133,7 @@ const txOn = k => state.transactions.filter(t => t.date === k).sort((a, b) => (b
 const sum = (list, type) => list.filter(t => canonicalTransactionType(t.type) === type).reduce((n, t) => n + Number(t.amount || 0), 0);
 const spentOn = k => sum(txOn(k), 'expense');
 function byCategory(list) {
-  const m = {}; list.filter(t => canonicalTransactionType(t.type) === 'expense').forEach(t => { const category = canonicalExpenseCategory(t.category); m[category] = (m[category] || 0) + Number(t.amount || 0); });
+  const m = {}; list.filter(t => canonicalTransactionType(t.type) === 'expense').forEach(t => { const category = expenseCat(t.category); m[category] = (m[category] || 0) + Number(t.amount || 0); });
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
 }
 
@@ -139,7 +153,7 @@ function donutFromEntries(rows, { label = 'Total spent', aria = 'Distribution', 
 function categoryDonut(list) {
   const cats = byCategory(list), total = cats.reduce((n, x) => n + x[1], 0);
   if (!total) return `<div class="chart-empty">No expenses recorded for this period yet.</div>`;
-  return donutFromEntries(cats.map(([name, value]) => ({ name: optionLabel(name), value })), { aria: 'Expense category distribution' });
+  return donutFromEntries(cats.map(([name, value]) => ({ name: catLabel('expense', name), value })), { aria: 'Expense category distribution' });
 }
 /* Item breakdown: "Chicken ×5 · ₹100 · 24%" with a donut, bars and every occurrence */
 function itemBreakdown(expenses, categoryLabel = '', scope = 'month', limit = 6) {
@@ -166,12 +180,14 @@ function progress() {
 /* ---------- AI: server model when configured, on-device classifier otherwise ---------- */
 async function aiClassify(text) {
   const local = localClassify(text, today());
+  local.category = mentionedCategory(catList('todo'), text) || newCat('todo', local.category);
+  if (local.kind !== 'todo') local.txCategory = mentionedCategory(catList(local.kind), text) || newCat(local.kind, local.txCategory);
   if (!currentUser || aiServerOff) return local;
   let timer;
   try {
     const ctrl = new AbortController(); timer = setTimeout(() => ctrl.abort(), 7000);
     const token = await currentUser.getIdToken();
-    const res = await fetch('/api/classify', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ text, today: today(), weekday: new Date().toLocaleDateString('en-US', { weekday: 'long' }) }) });
+    const res = await fetch('/api/classify', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ text, today: today(), weekday: new Date().toLocaleDateString('en-US', { weekday: 'long' }), categories: { todo: catNames('todo'), expense: catNames('expense'), income: catNames('income') } }) });
     clearTimeout(timer);
     if (!res.ok) { if (res.status === 501 || res.status === 401) aiServerOff = true; return local; }
     const r = await res.json(), out = { ...local, source: 'ai' };
@@ -179,9 +195,8 @@ async function aiClassify(text) {
     if (typeof r.title === 'string' && r.title.trim()) { out.todoTitle = r.title.trim().slice(0, 140); out.txNote = out.todoTitle; }
     if (Number(r.amount) > 0) out.amount = Number(r.amount);
     if (typeof r.category === 'string' && r.category.trim()) {
-      if (out.kind === 'todo' && TODO_CATEGORIES.includes(r.category.trim())) out.category = r.category.trim();
-      else if (out.kind === 'expense' && EXPENSE_CATEGORIES.includes(canonicalExpenseCategory(r.category))) out.txCategory = canonicalExpenseCategory(r.category);
-      else if (out.kind === 'income' && INCOME_CATEGORIES.includes(canonicalIncomeCategory(r.category))) out.txCategory = canonicalIncomeCategory(r.category);
+      const match = resolveCategory(catList(out.kind), out.kind, r.category);
+      if (catNames(out.kind).includes(match)) out[out.kind === 'todo' ? 'category' : 'txCategory'] = match;
     }
     if (isValidDateKey(r.due)) out.due = r.due;
     if (REPEATS.includes(r.repeat)) out.repeat = r.repeat;
@@ -191,13 +206,13 @@ async function aiClassify(text) {
 }
 function makeTask(o) {
   const repeat = REPEATS.includes(o.repeat) ? o.repeat : 'None';
-  return { id: uid(), title: String(o.title || 'Untitled').trim().slice(0, 140), due: isValidDateKey(o.due) ? o.due : today(), priority: ['High', 'Medium', 'Low'].includes(o.priority) ? o.priority : 'Medium', category: canonicalTodoCategory(o.category), repeat, seriesId: repeat !== 'None' ? uid() : '', notes: o.notes || '', done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() };
+  return { id: uid(), title: String(o.title || 'Untitled').trim().slice(0, 140), due: isValidDateKey(o.due) ? o.due : today(), priority: ['High', 'Medium', 'Low'].includes(o.priority) ? o.priority : 'Medium', category: newCat('todo', o.category), repeat, seriesId: repeat !== 'None' ? uid() : '', notes: o.notes || '', done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() };
 }
 function makeTx(o) {
   const type = canonicalTransactionType(o.type), amount = Number(o.amount);
   if (!type || !Number.isFinite(amount) || amount <= 0) throw new Error('Invalid transaction type or amount');
   const date = isValidDateKey(o.date) ? o.date : today();
-  const category = type === 'expense' ? canonicalExpenseCategory(o.category) : canonicalIncomeCategory(o.category);
+  const category = newCat(type, o.category);
   return { id: uid(), type, amount, category, date, note: o.note || '', createdAt: new Date().toISOString() };
 }
 /* route a free-text entry into Todo or Finance */
@@ -213,7 +228,7 @@ function applySmart(r, raw, force) {
     if (!(r.amount > 0)) { lastSnapshot = null; toast('Couldn’t find an amount — try “spent 250 on lunch”'); return; }
     const type = kind === 'income' ? 'income' : 'expense';
     ui.finPage = 1;
-    state.transactions.push(makeTx({ type, amount: r.amount, category: type === 'income' ? (r.kind === 'income' ? r.txCategory : 'Other') : (r.kind === 'expense' ? r.txCategory : localClassify(raw).txCategory), note: r.txNote, date: r.due || today() }));
+    state.transactions.push(makeTx({ type, amount: r.amount, category: r.kind === type ? r.txCategory : mentionedCategory(catList(type), raw) || (type === 'income' ? 'Other' : localClassify(raw).txCategory), note: r.txNote, date: r.due || today() }));
     commit();
     toast(`Added to Finance · ${type === 'income' ? '+' : '−'}${money(r.amount)} · ${state.transactions.at(-1).category}`, { undo: true, alt: { label: 'Make it a task', run: () => { undo(); applySmart(r, raw, 'todo'); } } });
   }
@@ -263,14 +278,14 @@ function listPagination(scope, page, total) {
 function taskRow(t, selectable = false) {
   const over = !t.done && t.due && t.due < today();
   return `<div class="task-row ${t.done ? 'is-done' : ''}">${selectable ? `<input class="select-task" type="checkbox" data-act="select-task" data-id="${esc(t.id)}" ${ui.selectedTaskIds.has(t.id) ? 'checked' : ''} aria-label="Select ${esc(t.title)}">` : ''}<input class="task-check" type="checkbox" data-act="toggle" data-id="${esc(t.id)}" ${t.done ? 'checked' : ''} aria-label="Mark ${t.done ? 'not done' : 'done'}">
-    <div class="task-info"><div class="task-name">${esc(t.title)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span><span class="${over ? 'late' : ''}">${t.done ? '✓ ' + esc(dueLabel(t.completedAt)) : (over ? 'Overdue · ' : '') + esc(dueLabel(t.due))}</span>${t.repeat !== 'None' ? `<span class="rep">↻ ${esc(t.repeat)}</span>` : ''}${t.notes ? `<span title="${esc(t.notes)}">✎ note</span>` : ''}</div></div>
+    <div class="task-info"><div class="task-name">${esc(t.title)}</div><div class="task-meta"><span class="cat">${esc(catLabel('todo', t.category))}</span><span class="${over ? 'late' : ''}">${t.done ? '✓ ' + esc(dueLabel(t.completedAt)) : (over ? 'Overdue · ' : '') + esc(dueLabel(t.due))}</span>${t.repeat !== 'None' ? `<span class="rep">↻ ${esc(t.repeat)}</span>` : ''}${t.notes ? `<span title="${esc(t.notes)}">✎ note</span>` : ''}</div></div>
     <span class="priority ${t.priority}">${t.priority}</span>
     <button class="icon-btn" data-act="edit-task" data-id="${esc(t.id)}" title="Edit" aria-label="Edit task">✎</button><button class="icon-btn danger" data-act="del-task" data-id="${esc(t.id)}" title="Delete" aria-label="Delete task">🗑</button></div>`;
 }
 const group = (title, list, tone = '') => list.length ? `<div class="group ${tone}"><div class="group-title">${title} <b>${list.length}</b></div>${list.map(taskRow).join('')}</div>` : '';
 const empty = (icon, title, sub) => `<div class="empty"><div class="empty-icon">${icon}</div><strong>${title}</strong><p>${sub}</p></div>`;
 function txRow(t) {
-  return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span></div></div>
+  return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span></div></div>
     <div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`;
 }
 
@@ -342,7 +357,7 @@ function dashboard() {
   <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
   ${coachPanel()}
   <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses across all dates</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
-    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
+    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
   </section>
   <div class="grid analytics-grid"><section class="panel chart-panel"><div class="panel-head"><div><div class="panel-title">14-day cash flow</div><small class="muted">Daily income compared with expenses</small></div><button class="link-btn" data-act="go" data-page="finance">Finance →</button></div>${cashflowChart(14)}</section><section class="panel chart-panel"><div class="panel-title">This month · expense mix</div><small class="muted">Where your money is going</small>${categoryDonut(state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)))}</section></div>
   <div class="grid dash-grid"><div>
@@ -376,7 +391,7 @@ function todoPage() {
 /* ---------- Monthly category budgets ---------- */
 function budgetItems(category, transactions, open) {
   const items = transactions
-    .filter(t => canonicalTransactionType(t.type) === 'expense' && canonicalExpenseCategory(t.category) === category)
+    .filter(t => canonicalTransactionType(t.type) === 'expense' && expenseCat(t.category) === category)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
   const total = items.reduce((n, t) => n + Number(t.amount || 0), 0), view = ui.budgetView;
   const list = items.map(t => {
@@ -391,24 +406,24 @@ function monthlyBudgetPanel(month, transactions) {
   const rawBudgets = state.settings.monthlyBudgets?.[month] || {};
   const budgets = {};
   Object.entries(rawBudgets).forEach(([category, amount]) => {
-    const canonical = canonicalExpenseCategory(category), value = Number(amount) || 0;
+    const canonical = expenseCat(category), value = Number(amount) || 0;
     budgets[canonical] = Math.max(budgets[canonical] || 0, value);
   });
   const spentByCategory = {};
   byCategory(transactions).forEach(([category, amount]) => {
-    const canonical = canonicalExpenseCategory(category);
+    const canonical = expenseCat(category);
     spentByCategory[canonical] = (spentByCategory[canonical] || 0) + amount;
   });
   const rows = Object.entries(budgets).sort((a, b) => a[0].localeCompare(b[0]));
   const totalBudget = rows.reduce((n, [, amount]) => n + amount, 0);
   const totalSpent = rows.reduce((n, [category]) => n + (spentByCategory[category] || 0), 0);
   const remaining = totalBudget - totalSpent;
-  const categoryOptions = opts(EXPENSE_CATEGORIES);
+  const categoryOptions = catOpts('expense');
   return `<section class="panel budget-panel"><div class="panel-head"><div><div class="panel-title">Monthly budgets</div><small class="muted">Set a spending limit for each expense category in ${esc(month)}.</small></div><span class="analytics-pill">${rows.length} categories</span></div>
     ${Object.keys(state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}).length ? `<div class="budget-copy"><button class="secondary-btn compact" type="button" data-act="copy-budgets" data-month="${esc(month)}">⧉ Copy ${esc(prevMonthKey(month))} budgets</button></div>` : ''}
     <div class="budget-overview"><div><small>Total budget</small><strong>${money(totalBudget)}</strong></div><div><small>Spent against budgets</small><strong>${money(totalSpent)}</strong></div><div><small>${remaining >= 0 ? 'Remaining' : 'Over budget'}</small><strong class="${remaining < 0 ? 'budget-over' : 'budget-ok'}">${money(Math.abs(remaining))}</strong></div></div>
     <form id="budget-form" class="budget-form"><label>Expense category<select class="field" name="category" required>${categoryOptions}</select></label><label>Monthly limit<input class="field" name="amount" type="number" min="1" step="0.01" required placeholder="e.g. 5000"></label><button class="primary-btn compact" type="submit">Save budget</button></form>
-    <div class="budget-list">${rows.length ? rows.map(([category, amount]) => { const spent = spentByCategory[category] || 0, pct = Math.min(100, spent / amount * 100), over = spent > amount, key = `${month}|${category}`, open = ui.openBudgets.has(key); return `<div class="budget-row"><div class="budget-row-head"><button class="budget-toggle" type="button" data-act="budget-expand" data-key="${esc(key)}" aria-expanded="${open}"><strong>${esc(optionLabel(category))}</strong><i aria-hidden="true">▾</i></button>${ui.editingBudget === key ? `<form id="edit-budget-form" class="budget-edit" data-month="${esc(month)}" data-category="${esc(category)}"><span>${money(spent)} /</span><input class="field sm" name="amount" type="number" min="1" step="0.01" value="${esc(amount)}" required aria-label="Monthly limit"><button class="primary-btn compact" type="submit">Save</button><button class="secondary-btn compact" type="button" data-act="cancel-edit-budget">Cancel</button></form>` : `<span>${money(spent)} / ${money(amount)}</span><button class="icon-btn budget-remove" type="button" data-act="edit-budget" data-key="${esc(key)}" aria-label="Edit ${esc(category)} budget" title="Edit budget">✎</button>`}<button class="icon-btn budget-remove" type="button" data-act="delete-budget" data-month="${esc(month)}" data-category="${esc(category)}" aria-label="Remove ${esc(category)} budget" title="Remove budget">×</button></div><div class="budget-track ${over ? 'over' : ''}"><i style="width:${pct}%"></i></div><small class="${over ? 'budget-over' : 'muted'}">${over ? `Over by ${money(spent - amount)}` : `${Math.round(spent / amount * 100)}% used · ${money(amount - spent)} left`}</small>${budgetItems(category, transactions, open)}</div>`; }).join('') : `<div class="budget-empty">No monthly budgets yet. Add a category limit above to start tracking your spending.</div>`}</div>
+    <div class="budget-list">${rows.length ? rows.map(([category, amount]) => { const spent = spentByCategory[category] || 0, pct = Math.min(100, spent / amount * 100), over = spent > amount, key = `${month}|${category}`, open = ui.openBudgets.has(key); return `<div class="budget-row"><div class="budget-row-head"><button class="budget-toggle" type="button" data-act="budget-expand" data-key="${esc(key)}" aria-expanded="${open}"><strong>${esc(catLabel('expense', category))}</strong><i aria-hidden="true">▾</i></button>${ui.editingBudget === key ? `<form id="edit-budget-form" class="budget-edit" data-month="${esc(month)}" data-category="${esc(category)}"><span>${money(spent)} /</span><input class="field sm" name="amount" type="number" min="1" step="0.01" value="${esc(amount)}" required aria-label="Monthly limit"><button class="primary-btn compact" type="submit">Save</button><button class="secondary-btn compact" type="button" data-act="cancel-edit-budget">Cancel</button></form>` : `<span>${money(spent)} / ${money(amount)}</span><button class="icon-btn budget-remove" type="button" data-act="edit-budget" data-key="${esc(key)}" aria-label="Edit ${esc(category)} budget" title="Edit budget">✎</button>`}<button class="icon-btn budget-remove" type="button" data-act="delete-budget" data-month="${esc(month)}" data-category="${esc(category)}" aria-label="Remove ${esc(category)} budget" title="Remove budget">×</button></div><div class="budget-track ${over ? 'over' : ''}"><i style="width:${pct}%"></i></div><small class="${over ? 'budget-over' : 'muted'}">${over ? `Over by ${money(spent - amount)}` : `${Math.round(spent / amount * 100)}% used · ${money(amount - spent)} left`}</small>${budgetItems(category, transactions, open)}</div>`; }).join('') : `<div class="budget-empty">No monthly budgets yet. Add a category limit above to start tracking your spending.</div>`}</div>
   </section>`;
 }
 
@@ -429,7 +444,7 @@ function searchResults(q) {
   const hits = state.transactions.filter(t => `${t.note || ''} ${t.category} ${t.amount} ${t.date}`.toLowerCase().includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   if (!hits.length) return `<div class="chart-empty">No transactions match “${esc(q)}”.</div>`;
   const spent = sum(hits, 'expense'), earned = sum(hits, 'income');
-  return `<div class="search-summary"><b>${hits.length}</b> match${hits.length === 1 ? '' : 'es'} · spent ${money(spent)}${earned ? ` · income ${money(earned)}` : ''}</div>${hits.slice(0, 50).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(optionLabel(t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`).join('')}${hits.length > 50 ? `<small class="muted">Showing the latest 50 of ${hits.length}.</small>` : ''}`;
+  return `<div class="search-summary"><b>${hits.length}</b> match${hits.length === 1 ? '' : 'es'} · spent ${money(spent)}${earned ? ` · income ${money(earned)}` : ''}</div>${hits.slice(0, 50).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`).join('')}${hits.length > 50 ? `<small class="muted">Showing the latest 50 of ${hits.length}.</small>` : ''}`;
 }
 
 /* ---------- Finance ---------- */
@@ -465,7 +480,7 @@ function exportMonthReport(month) {
     ['SUMMARY', month, 'Net savings', 'net', '', income - expense, currency],
     ['SUMMARY', month, 'Transaction count', '', '', transactions.length, ''],
     ...Object.entries(transactions.reduce((acc, t) => {
-      const category = t.type === 'expense' ? canonicalExpenseCategory(t.category) : canonicalIncomeCategory(t.category);
+      const category = t.type === 'expense' ? expenseCat(t.category) : t.category;
       const key = `${t.type} · ${category}`;
       acc[key] = (acc[key] || 0) + t.amount;
       return acc;
@@ -488,13 +503,47 @@ function exportMonthReport(month) {
   toast(`Monthly transaction export · ${transactions.length} transactions`);
 }
 
+/* ---------- Categories ---------- */
+const CAT_TABS = { todo: 'Task', expense: 'Expense', income: 'Income' };
+const catNoun = (type, n) => `${n} ${type === 'todo' ? 'task' : 'transaction'}${n === 1 ? '' : 's'}`;
+function categoryRow(type, c) {
+  if (ui.editingCat === c.name) return `<form id="edit-category-form" class="cat-row cat-form" data-name="${esc(c.name)}"><input class="field cat-icon-input" name="icon" value="${esc(c.icon)}" maxlength="8" aria-label="Icon (emoji)"><input class="field grow" name="name" value="${esc(c.name)}" maxlength="${CATEGORY_NAME_MAX}" required aria-label="Category name"><button class="primary-btn compact" type="submit">Save</button><button class="secondary-btn compact" type="button" data-act="cancel-edit-category">Cancel</button></form>`;
+  const use = categoryUsage(state, type, c.name), locked = c.base === FALLBACK_BASE[type];
+  return `<div class="cat-row"><span class="cat-icon" aria-hidden="true">${esc(c.icon)}</span><div class="task-info"><div class="task-name">${esc(c.name)}</div><div class="task-meta"><span>${catNoun(type, use.records)}</span>${use.budgets ? `<span>${use.budgets} monthly budget${use.budgets === 1 ? '' : 's'}</span>` : ''}${locked ? '<span>Default, can’t be deleted</span>' : ''}</div></div>
+    <button class="icon-btn" type="button" data-act="edit-category" data-name="${esc(c.name)}" title="Edit" aria-label="Edit ${esc(c.name)}">✎</button><button class="icon-btn danger" type="button" data-act="del-category" data-name="${esc(c.name)}" title="Delete" aria-label="Delete ${esc(c.name)}" ${locked ? 'disabled' : ''}>🗑</button></div>`;
+}
+function categoriesPage() {
+  const type = ui.catTab;
+  return head('Categories', 'Add, rename or delete the categories used by your tasks and transactions.', '')
+  + `<div class="toolbar"><div class="tabs">${Object.entries(CAT_TABS).map(([key, label]) => `<button class="tab ${type === key ? 'on' : ''}" type="button" data-act="cat-tab" data-tab="${key}">${label} <b>${catList(key).length}</b></button>`).join('')}</div></div>
+    <section class="panel"><div class="panel-title">${CAT_TABS[type]} categories</div>
+      <form id="category-form" class="cat-form cat-add"><input class="field cat-icon-input" name="icon" maxlength="8" placeholder="📌" aria-label="Icon (emoji, optional)"><input class="field grow" name="name" maxlength="${CATEGORY_NAME_MAX}" placeholder="New ${CAT_TABS[type].toLowerCase()} category" required aria-label="Category name"><button class="primary-btn compact" type="submit">Add category</button></form>
+      ${catList(type).map(c => categoryRow(type, c)).join('')}</section>`;
+}
+function deleteCategoryModal(name) {
+  const type = ui.catTab, others = catList(type).filter(c => c.name !== name), fallback = others.find(c => c.base === FALLBACK_BASE[type]);
+  const use = categoryUsage(state, type, name), used = use.records || use.budgets;
+  openModal(`<form id="delete-category-form" data-type="${type}" data-name="${esc(name)}"><h2>Delete “${esc(name)}”?</h2>
+    ${used ? `<p class="muted">It has ${catNoun(type, use.records)}${use.budgets ? ` and ${use.budgets} monthly budget${use.budgets === 1 ? '' : 's'}` : ''}. Choose where to move ${use.records + use.budgets === 1 ? 'it' : 'them'}.${use.budgets ? ' Budgets for the same month are added together.' : ''}</p><label>Move to<select class="field" name="moveTo">${others.map(c => `<option value="${esc(c.name)}" ${c === fallback ? 'selected' : ''}>${esc(`${c.icon} ${c.name}`)}</option>`).join('')}</select></label>` : '<p class="muted">Nothing uses this category.</p>'}
+    <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="danger-btn" type="submit">Delete category</button></div></form>`);
+}
+/* apply a change, and keep budget UI keys from pointing at old names */
+function changeCategories(run, message) {
+  snapshot(true);
+  const error = run();
+  if (error) { lastSnapshot = null; toast(error); return false; }
+  ui.editingCat = ''; ui.editingBudget = ''; ui.openBudgets.clear(); ui.itemsAll.clear();
+  closeModal(); commit(); toast(message, { undo: true });
+  return true;
+}
+
 /* ---------- render ---------- */
 function render() {
-  const pages = { dashboard, todo: todoPage, finance: financePage };
+  const pages = { dashboard, todo: todoPage, finance: financePage, categories: categoriesPage };
   if (!pages[ui.page]) ui.page = 'dashboard';
   $('#page-content').innerHTML = pages[ui.page]();
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === ui.page));
-  $('#crumb').textContent = { dashboard: 'Dashboard', todo: 'Todo', finance: 'Finance' }[ui.page];
+  $('#crumb').textContent = { dashboard: 'Dashboard', todo: 'Todo', finance: 'Finance', categories: 'Categories' }[ui.page];
   $('#task-nav-count').textContent = todayDueCount(state.tasks, today());
   document.documentElement.dataset.theme = state.settings.theme;
   $('#theme-toggle').textContent = state.settings.theme === 'dark' ? '☀' : '☾';
@@ -514,7 +563,7 @@ function addTaskModal() {
   openModal(`<form id="task-form"><h2>Add task</h2><p class="muted">Review the details, then confirm to add this task.</p>
     <label>Task title<input class="field" name="title" placeholder="What do you need to do?" required maxlength="140"></label>
     <div class="row2"><label>Due date<input class="field" type="date" name="due" value="${esc(due)}"></label><label>Priority<select class="field" name="priority"><option value="">Auto</option>${opts(['High', 'Medium', 'Low'])}</select></label></div>
-    <div class="row2"><label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${opts(TODO_CATEGORIES)}</select></label><label>Repeat<select class="field" name="repeat">${REPEATS.map(r => `<option value="${esc(r)}">${esc(optionLabel(r === 'None' ? 'No repeat' : r))}</option>`).join('')}</select></label></div>
+    <div class="row2"><label>Category<select class="field" name="category"><option value="">Auto (AI)</option>${catOpts('todo')}</select></label><label>Repeat<select class="field" name="repeat">${REPEATS.map(r => `<option value="${esc(r)}">${esc(optionLabel(r === 'None' ? 'No repeat' : r))}</option>`).join('')}</select></label></div>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add task</button></div></form>`);
 }
 function addTxModal() {
@@ -523,7 +572,7 @@ function addTxModal() {
     <div class="row2"><label>Type<select class="field" name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Date<input class="field" type="date" name="date" value="${esc(date)}" required></label></div>
     <label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required></label>
     <label>Description<input class="field" name="note" list="tx-notes" autocomplete="off" placeholder="What was this transaction for?"></label><datalist id="tx-notes">${noteSuggestions().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
-    <label>Category<select class="field" name="category" id="tx-category"><option value="">✨ Auto (AI)</option>${opts(EXPENSE_CATEGORIES)}</select></label>
+    <label>Category<select class="field" name="category" id="tx-category"><option value="">✨ Auto (AI)</option>${catOpts('expense')}</select></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add transaction</button></div></form>`);
 }
 
@@ -532,15 +581,14 @@ function editTaskModal(id) {
   openModal(`<form id="edit-task-form" data-id="${esc(id)}"><h2>Edit task</h2>
     <label>Title<input class="field" name="title" value="${esc(t.title)}" required></label>
     <div class="row2"><label>Due date<input class="field" type="date" name="due" value="${esc(t.due)}"></label><label>Priority<select class="field" name="priority">${opts(['High', 'Medium', 'Low'], t.priority)}</select></label></div>
-    <div class="row2"><label>Category<select class="field" name="category">${opts(TODO_CATEGORIES.includes(t.category) ? TODO_CATEGORIES : [...TODO_CATEGORIES, t.category], t.category)}</select></label><label>Repeat<select class="field" name="repeat">${opts(REPEATS, t.repeat)}</select></label></div>
+    <div class="row2"><label>Category<select class="field" name="category">${catOpts('todo', t.category)}</select></label><label>Repeat<select class="field" name="repeat">${opts(REPEATS, t.repeat)}</select></label></div>
     <label>Notes<textarea class="field" name="notes" rows="3">${esc(t.notes)}</textarea></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save</button></div></form>`);
 }
 function editTxModal(id) {
   const t = state.transactions.find(x => x.id === id); if (!t) return;
-  const cats = t.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
   openModal(`<form id="edit-tx-form" data-id="${esc(id)}"><h2>Edit ${t.type}</h2>
-    <div class="row2"><label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" value="${t.amount}" required></label><label>Category<select class="field" name="category">${opts(cats.includes(t.category) ? cats : [...cats, t.category], t.category)}</select></label></div>
+    <div class="row2"><label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" value="${t.amount}" required></label><label>Category<select class="field" name="category">${catOpts(t.type, t.category)}</select></label></div>
     <label>Note<input class="field" name="note" value="${esc(t.note)}"></label>
     <label>Transaction date<input class="field" type="date" name="date" value="${esc(t.date)}" required></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save</button></div></form>`);
@@ -608,7 +656,7 @@ document.addEventListener('click', e => {
     ui.openBudgets[open ? 'add' : 'delete'](el.dataset.key);
   }
   else if (a === 'budget-view') { ui.budgetView = el.dataset.view === 'entries' ? 'entries' : 'items'; render(); }
-  else if (a === 'delete-budget') { const month = el.dataset.month, category = canonicalExpenseCategory(el.dataset.category); if (state.settings.monthlyBudgets?.[month]?.[category] && confirm(`Remove the ${category} budget for ${month}?`)) { delete state.settings.monthlyBudgets[month][category]; if (!Object.keys(state.settings.monthlyBudgets[month]).length) delete state.settings.monthlyBudgets[month]; save(); render(); toast(`${category} budget removed`); } }
+  else if (a === 'delete-budget') { const month = el.dataset.month, category = expenseCat(el.dataset.category); if (state.settings.monthlyBudgets?.[month]?.[category] && confirm(`Remove the ${category} budget for ${month}?`)) { delete state.settings.monthlyBudgets[month][category]; if (!Object.keys(state.settings.monthlyBudgets[month]).length) delete state.settings.monthlyBudgets[month]; save(); render(); toast(`${category} budget removed`); } }
   else if (a === 'analyze-data') analyzePersonalData(el);
   else if (a === 'pager') { ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.dataset.day; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render(); }
   else if (a === 'edit-task') editTaskModal(el.dataset.id);
@@ -621,12 +669,16 @@ document.addEventListener('click', e => {
   else if (a === 'repeat-tx') { const t = state.transactions.find(x => x.id === el.dataset.id); if (t) { snapshot(); state.transactions.push(makeTx({ type: t.type, amount: t.amount, category: t.category, note: t.note, date: today() })); commit(); toast(`Added again today · ${t.note || t.category} ${money(t.amount)}`, { undo: true }); } }
   else if (a === 'copy-budgets') { const month = el.dataset.month, prev = state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}; state.settings.monthlyBudgets ||= {}; state.settings.monthlyBudgets[month] ||= {}; let n = 0; Object.entries(prev).forEach(([c, v]) => { if (!state.settings.monthlyBudgets[month][c]) { state.settings.monthlyBudgets[month][c] = v; n++; } }); save(); render(); toast(n ? `Copied ${n} budget${n === 1 ? '' : 's'} from ${prevMonthKey(month)}` : 'Nothing new to copy'); }
   else if (a === 'close-modal') closeModal();
+  else if (a === 'cat-tab') { ui.catTab = el.dataset.tab; ui.editingCat = ''; render(); }
+  else if (a === 'edit-category') { ui.editingCat = el.dataset.name; render(); $('#edit-category-form [name="name"]')?.select(); }
+  else if (a === 'cancel-edit-category') { ui.editingCat = ''; render(); }
+  else if (a === 'del-category') deleteCategoryModal(el.dataset.name);
 });
 document.addEventListener('change', e => { const el = e.target.closest('[data-act="toggle"]'); if (el) toggleTask(el.dataset.id, el.checked); });
 document.addEventListener('change', e => { const el = e.target.closest('[data-act="select-task"]'); if (!el) return; el.checked ? ui.selectedTaskIds.add(el.dataset.id) : ui.selectedTaskIds.delete(el.dataset.id); render(); });
 document.addEventListener('change', e => {
   const typeSelect = e.target.closest('#tx-form [name="type"]');
-  if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">✨ Auto (AI)</option>' + opts(typeSelect.value === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES); return; }
+  if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">✨ Auto (AI)</option>' + catOpts(typeSelect.value === 'income' ? 'income' : 'expense'); return; }
   const el = e.target.closest('.date-pager'); if (!el || !/^\d{4}-\d\d-\d\d$/.test(el.value)) return;
   ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
 });
@@ -663,21 +715,27 @@ document.addEventListener('submit', async e => {
     const note = String(fd.get('note') || '').trim(), type = canonicalTransactionType(fd.get('type')), amount = Number(fd.get('amount')), date = fd.get('date');
     if (!type || !Number.isFinite(amount) || amount <= 0 || !isValidDateKey(date)) { toast('Enter a valid transaction type, amount and date'); return; }
     let category = fd.get('category');
-    if (type === 'income') category = category ? canonicalIncomeCategory(category) : 'Other';
-    else category = category ? canonicalExpenseCategory(category) : (note ? canonicalExpenseCategory((await aiClassify(`${note} ${amount}`)).txCategory) : 'Other');
+    if (!category && note) { const r = await aiClassify(`${note} ${amount}`); category = mentionedCategory(catList(type), note) || (r.kind === type ? r.txCategory : type === 'expense' ? localClassify(`${note} ${amount}`).txCategory : ''); }
+    category = newCat(type, category || 'Other');
     snapshot();
     state.transactions.push(makeTx({ type, amount, category, note, date }));
     closeModal(); commit(); toast(`${type === 'income' ? 'Income' : 'Expense'} added · ${category}`, { undo: true });
+  } else if (f.id === 'category-form') {
+    changeCategories(() => addCategory(state, ui.catTab, fd.get('name'), fd.get('icon')), 'Category added');
+  } else if (f.id === 'edit-category-form') {
+    changeCategories(() => editCategory(state, ui.catTab, f.dataset.name, fd.get('name'), fd.get('icon')), 'Category updated');
+  } else if (f.id === 'delete-category-form') {
+    changeCategories(() => deleteCategory(state, f.dataset.type, f.dataset.name, fd.get('moveTo')), 'Category deleted');
   } else if (f.id === 'limit-form') {
     state.settings.dailyLimit = Math.max(0, Number(fd.get('limit')) || 0); save(); render();
     toast(state.settings.dailyLimit ? `Daily limit set to ${money(state.settings.dailyLimit)}` : 'Daily limit turned off');
   } else if (f.id === 'edit-budget-form') {
-    const month = f.dataset.month, category = canonicalExpenseCategory(f.dataset.category), amount = Number(fd.get('amount'));
+    const month = f.dataset.month, category = expenseCat(f.dataset.category), amount = Number(fd.get('amount'));
     if (!Number.isFinite(amount) || amount <= 0) { toast('Enter a valid monthly budget'); return; }
     if (state.settings.monthlyBudgets?.[month]) { state.settings.monthlyBudgets[month][category] = amount; }
     ui.editingBudget = ''; save(); render(); toast(`${category} budget updated to ${money(amount)}`);
   } else if (f.id === 'budget-form') {
-    const month = ui.finDay.slice(0, 7), category = canonicalExpenseCategory(fd.get('category')), amount = Number(fd.get('amount'));
+    const month = ui.finDay.slice(0, 7), category = expenseCat(fd.get('category')), amount = Number(fd.get('amount'));
     if (!category || !Number.isFinite(amount) || amount <= 0) { toast('Enter a valid monthly budget'); return; }
     if (!state.settings.monthlyBudgets) state.settings.monthlyBudgets = {};
     if (!state.settings.monthlyBudgets[month]) state.settings.monthlyBudgets[month] = {};
@@ -686,7 +744,7 @@ document.addEventListener('submit', async e => {
     const t = state.tasks.find(x => x.id === f.dataset.id); if (!t) return closeModal();
     snapshot();
     const repeat = fd.get('repeat');
-    Object.assign(t, { title: String(fd.get('title')).trim() || t.title, due: isValidDateKey(fd.get('due')) ? fd.get('due') : '', priority: ['High', 'Medium', 'Low'].includes(fd.get('priority')) ? fd.get('priority') : 'Medium', category: canonicalTodoCategory(fd.get('category')), notes: String(fd.get('notes') || '').trim() });
+    Object.assign(t, { title: String(fd.get('title')).trim() || t.title, due: isValidDateKey(fd.get('due')) ? fd.get('due') : '', priority: ['High', 'Medium', 'Low'].includes(fd.get('priority')) ? fd.get('priority') : 'Medium', category: newCat('todo', fd.get('category')), notes: String(fd.get('notes') || '').trim() });
     if (repeat !== t.repeat) {
       if (repeat === 'None') { state.tasks.forEach(x => { if (x.seriesId && x.seriesId === t.seriesId) { x.repeat = 'None'; x.seriesId = ''; } }); t.repeat = 'None'; t.seriesId = ''; }
       else { const sid = t.seriesId || uid(); state.tasks.forEach(x => { if (x.seriesId === sid) x.repeat = repeat; }); t.repeat = repeat; t.seriesId = sid; if (!t.due) t.due = today(); }
@@ -696,7 +754,7 @@ document.addEventListener('submit', async e => {
     const t = state.transactions.find(x => x.id === f.dataset.id); if (!t) return closeModal();
     const amount = Number(fd.get('amount')), date = fd.get('date');
     if (!Number.isFinite(amount) || amount <= 0 || !isValidDateKey(date)) { toast('Enter a valid amount and date'); return; }
-    snapshot(); Object.assign(t, { amount, category: t.type === 'expense' ? canonicalExpenseCategory(fd.get('category')) : canonicalIncomeCategory(fd.get('category')), note: String(fd.get('note') || '').trim(), date });
+    snapshot(); Object.assign(t, { amount, category: newCat(t.type, fd.get('category')), note: String(fd.get('note') || '').trim(), date });
     closeModal(); commit(); toast('Transaction updated', { undo: true });
   }
 });

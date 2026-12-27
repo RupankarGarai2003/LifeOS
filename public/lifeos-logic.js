@@ -280,6 +280,7 @@ const pick = (map, text, fallback) => { for (const [cat, re] of map) if (re.test
 const EXPENSE_MAP = [
   ['Groceries', /(grocer|vegetable|fruits?\b|milk|supermarket|bigbasket|blinkit|zepto|kirana|eggs)/i],
   ['Food', /(lunch|dinner|breakfast|snack|coffee|\btea\b|chai|restaurant|cafe|pizza|burger|biryani|swiggy|zomato|meal|food|ice ?cream|juice|momo|dessert)/i],
+  ['Groceries', /\b(chicken|mutton|fish|eggs?|rice|atta|dal|onions?|potato(es)?|tomato(es)?|paneer|curd|bread)\b/i],
   ['Transport', /(uber|\bola\b|rapido|\bauto\b|\bcab\b|taxi|metro|\bbus\b|train|petrol|diesel|fuel|fare|parking|toll|flight|ticket)/i],
   ['Entertainment', /(movie|netflix|spotify|game|concert|party|prime|hotstar|bookmyshow|subscription|outing)/i],
   ['Health', /(doctor|medicine|pharmacy|hospital|clinic|gym|medical|dentist|lab test|checkup)/i],
@@ -386,4 +387,29 @@ export function groupExpensesByItem(list, categoryLabel = '') {
     g.entries.sort((x, y) => y.date.localeCompare(x.date));
     return { ...g, total: Math.round(g.total * 100) / 100, avg: Math.round(g.total / g.count * 100) / 100, last: g.entries[0].date, first: g.entries[g.entries.length - 1].date };
   }).sort((a, b) => b.total - a.total || b.count - a.count);
+}
+
+/* ---------- amount calculator ---------- */
+/* "120+35*2" -> 190. Returns NaN for anything incomplete or invalid. No eval. */
+export function evalAmount(input) {
+  const s = String(input ?? '').replace(/[,\s₹]/g, '').replace(/[×xX]/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
+  const tokens = s.match(/\d+(\.\d*)?|\.\d+|[-+*/()]/g) || [];
+  if (!s || tokens.join('') !== s) return NaN;
+  let i = 0;
+  const factor = () => {
+    const t = tokens[i++];
+    if (t === '-') return -factor();
+    if (t === '(') { const v = expr(); return tokens[i++] === ')' ? v : NaN; }
+    return /\d/.test(t || '') ? Number(t) : NaN;
+  };
+  const term = () => { let v = factor(); while (tokens[i] === '*' || tokens[i] === '/') v = tokens[i++] === '*' ? v * factor() : v / factor(); return v; };
+  const expr = () => { let v = term(); while (tokens[i] === '+' || tokens[i] === '-') v = tokens[i++] === '+' ? v + term() : v - term(); return v; };
+  const result = expr();
+  return i === tokens.length && Number.isFinite(result) ? Math.round(result * 100) / 100 : NaN;
+}
+export const splitItems = note => String(note || '').split(',').map(s => s.trim()).filter(Boolean);
+/* Equal shares that add back to the total exactly, to the paisa. */
+export function splitEqually(total, count) {
+  const cents = Math.round(total * 100), base = Math.floor(cents / count);
+  return Array.from({ length: count }, (_, i) => (base + (i < cents - base * count ? 1 : 0)) / 100);
 }

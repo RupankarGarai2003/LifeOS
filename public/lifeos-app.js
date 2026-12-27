@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory } from '/lifeos-logic.js?v=20261227';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20261228';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -255,6 +255,35 @@ const OPTION_ICONS = {
 };
 const optionLabel = v => `${OPTION_ICONS[v] || '📌'} ${v}`;
 const opts = (list, sel) => list.map(v => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(optionLabel(v))}</option>`).join('');
+
+/* ---------- amount fields with live calculator ---------- */
+const calcInput = (name, value = '', attrs = '') => `<input class="field calc" name="${name}" type="text" inputmode="decimal" autocomplete="off" value="${esc(value)}" ${attrs}>`;
+// Phone number pads have no operator keys, so offer them as buttons.
+const calcKeys = () => `<div class="calc-keys">${['+', '−', '×', '÷'].map(k => `<button type="button" data-act="calc-key" data-key="${k}">${k}</button>`).join('')}<output class="calc-result" aria-live="polite"></output></div>`;
+function refreshCalc(form) {
+  const total = form.elements.amount, out = $('.calc-result', form);
+  const value = evalAmount(total.value), isSum = /[-+*/×÷−xX(]/.test(total.value);
+  const rows = $$('.tx-item input', form);
+  out.textContent = isSum ? (Number.isFinite(value) ? `= ${money(value)}` : 'Finish the calculation') : '';
+  if (!rows.length) return;
+  rows.forEach(r => { const v = evalAmount(r.value); r.nextElementSibling.textContent = /[-+*/×÷−xX(]/.test(r.value) && Number.isFinite(v) ? `= ${money(v)}` : ''; });
+  const sumItems = Math.round(rows.reduce((n, r) => n + (evalAmount(r.value) || 0), 0) * 100) / 100;
+  const left = Math.round((value - sumItems) * 100) / 100;
+  $('#tx-items-total', form).textContent = `Items total ${money(sumItems)}${Number.isFinite(left) && left ? ` · ${money(Math.abs(left))} ${left > 0 ? 'left to assign' : 'over the total'}` : ''}`;
+}
+function renderItems(form) {
+  const items = splitItems(form.elements.note.value), box = $('#tx-items');
+  const old = $$('.tx-item', box).map(el => [el.dataset.name, $('input', el).value]);
+  const many = items.length > 1;
+  // keep typed amounts while the description is being edited
+  box.innerHTML = !many ? '' : items.map((name, i) => {
+    const kept = old.find(o => o[0] === name) || (old.length === items.length ? old[i] : null);
+    return `<div class="tx-item" data-name="${esc(name)}"><label>${esc(name)}${calcInput('item', kept?.[1] || '', 'required placeholder="Amount"')}<small></small></label></div>`;
+  }).join('') + `<div class="tx-items-foot"><output id="tx-items-total"></output><button type="button" class="link-btn" data-act="split-items">Split total equally</button></div>`;
+  form.elements.amount.required = !many;
+  $('#tx-amount-label').textContent = many ? 'Total bill (optional)' : 'Amount';
+  refreshCalc(form);
+}
 
 /* ---------- shared UI pieces ---------- */
 function head(title, sub, actions = '') { return `<div class="page-head"><div><div class="eyebrow">${esc(fmtDay(today()).toUpperCase())}</div><h1>${title}</h1><p>${sub}</p></div><div class="head-actions">${actions}</div></div>`; }
@@ -570,8 +599,8 @@ function addTxModal() {
   const date = dayKey(ui.finDay || today());
   openModal(`<form id="tx-form"><h2>Add transaction</h2><p class="muted">Review the details, then confirm to save this transaction.</p>
     <div class="row2"><label>Type<select class="field" name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Date<input class="field" type="date" name="date" value="${esc(date)}" required></label></div>
-    <label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required></label>
-    <label>Description<input class="field" name="note" list="tx-notes" autocomplete="off" placeholder="What was this transaction for?"></label><datalist id="tx-notes">${noteSuggestions().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+    <label><span id="tx-amount-label">Amount</span>${calcInput('amount', '', 'required placeholder="0.00 or 120+35"')}</label>${calcKeys()}
+    <label>Description<input class="field" name="note" list="tx-notes" autocomplete="off" placeholder="One item, or several: chicken, egg"></label><div id="tx-items"></div><datalist id="tx-notes">${noteSuggestions().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
     <label>Category<select class="field" name="category" id="tx-category"><option value="">✨ Auto (AI)</option>${catOpts('expense')}</select></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add transaction</button></div></form>`);
 }
@@ -588,8 +617,8 @@ function editTaskModal(id) {
 function editTxModal(id) {
   const t = state.transactions.find(x => x.id === id); if (!t) return;
   openModal(`<form id="edit-tx-form" data-id="${esc(id)}"><h2>Edit ${t.type}</h2>
-    <div class="row2"><label>Amount<input class="field" name="amount" type="number" min="0.01" step="0.01" value="${t.amount}" required></label><label>Category<select class="field" name="category">${catOpts(t.type, t.category)}</select></label></div>
-    <label>Note<input class="field" name="note" value="${esc(t.note)}"></label>
+    <div class="row2"><label>Amount${calcInput('amount', t.amount, 'required')}</label><label>Category<select class="field" name="category">${catOpts(t.type, t.category)}</select></label></div>
+    ${calcKeys()}<label>Note<input class="field" name="note" value="${esc(t.note)}"></label>
     <label>Transaction date<input class="field" type="date" name="date" value="${esc(t.date)}" required></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save</button></div></form>`);
 }
@@ -669,6 +698,12 @@ document.addEventListener('click', e => {
   else if (a === 'repeat-tx') { const t = state.transactions.find(x => x.id === el.dataset.id); if (t) { snapshot(); state.transactions.push(makeTx({ type: t.type, amount: t.amount, category: t.category, note: t.note, date: today() })); commit(); toast(`Added again today · ${t.note || t.category} ${money(t.amount)}`, { undo: true }); } }
   else if (a === 'copy-budgets') { const month = el.dataset.month, prev = state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}; state.settings.monthlyBudgets ||= {}; state.settings.monthlyBudgets[month] ||= {}; let n = 0; Object.entries(prev).forEach(([c, v]) => { if (!state.settings.monthlyBudgets[month][c]) { state.settings.monthlyBudgets[month][c] = v; n++; } }); save(); render(); toast(n ? `Copied ${n} budget${n === 1 ? '' : 's'} from ${prevMonthKey(month)}` : 'Nothing new to copy'); }
   else if (a === 'close-modal') closeModal();
+  else if (a === 'calc-key') { const form = el.closest('form'), field = lastCalc?.form === form && lastCalc.isConnected ? lastCalc : form.elements.amount; field.focus(); field.setRangeText(el.dataset.key, field.selectionStart, field.selectionEnd, 'end'); refreshCalc(form); }
+  else if (a === 'split-items') {
+    const form = el.closest('form'), total = evalAmount(form.elements.amount.value), rows = $$('.tx-item input', form);
+    if (!(total >= rows.length / 100)) { toast('Enter the total bill first'); return; }
+    splitEqually(total, rows.length).forEach((v, i) => { rows[i].value = v; }); refreshCalc(form);
+  }
   else if (a === 'cat-tab') { ui.catTab = el.dataset.tab; ui.editingCat = ''; render(); }
   else if (a === 'edit-category') { ui.editingCat = el.dataset.name; render(); $('#edit-category-form [name="name"]')?.select(); }
   else if (a === 'cancel-edit-category') { ui.editingCat = ''; render(); }
@@ -682,14 +717,21 @@ document.addEventListener('change', e => {
   const el = e.target.closest('.date-pager'); if (!el || !/^\d{4}-\d\d-\d\d$/.test(el.value)) return;
   ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
 });
+let lastCalc = null; // the amount box the operator buttons type into
+document.addEventListener('focusin', e => { if (e.target.matches('.calc')) lastCalc = e.target; });
 document.addEventListener('input', e => {
   const search = e.target.closest('#fin-search');
   if (search) { ui.finSearch = search.value; const box = $('#fin-search-results'); if (box) box.innerHTML = searchResults(ui.finSearch); return; }
+  const calc = e.target.closest('#modal .calc');
+  if (calc) { refreshCalc(calc.form); return; }
   const note = e.target.closest('#tx-form [name="note"]');
   if (note) {
+    renderItems(note.form);
+    if (splitItems(note.value).length > 1) return;
     const form = note.form, last = lastTxWithNote(note.value); if (!last || last.type !== form.elements.type.value) return;
     if (!form.elements.amount.value) form.elements.amount.value = last.amount;
     if (!form.elements.category.value) form.elements.category.value = last.category;
+    refreshCalc(form);
   }
 });
 document.addEventListener('submit', async e => {
@@ -711,15 +753,22 @@ document.addEventListener('submit', async e => {
     state.tasks.push(makeTask({ title: cleanTitle, due: fd.get('due') || r.due, priority: fd.get('priority') || r.priority, category: fd.get('category') || r.category, repeat }));
     closeModal(); commit(); toast('Task added to Due', { undo: true });
   } else if (f.id === 'tx-form') {
+    const note = String(fd.get('note') || '').trim(), type = canonicalTransactionType(fd.get('type')), date = fd.get('date'), chosen = fd.get('category');
+    const items = splitItems(note), many = items.length > 1, total = evalAmount(fd.get('amount'));
+    const entries = many ? fd.getAll('item').map((v, i) => ({ note: items[i], amount: evalAmount(v) })) : [{ note, amount: total }];
+    if (!type || !isValidDateKey(date) || entries.some(x => !(x.amount > 0))) { toast('Enter a valid date and an amount above zero for each item'); return; }
+    if (many && String(fd.get('amount')).trim() && !(Math.abs(entries.reduce((n, x) => n + x.amount, 0) - total) < 0.005)) { toast('Items don’t add up to the total bill. Fix an amount or clear the total.'); return; }
+    // one AI lookup for a single entry; items are sorted on this device, one by one
+    const guess = async text => mentionedCategory(catList(type), text) || (many ? localClassify(text, today()) : await aiClassify(text)).txCategory;
+    for (const x of entries) {
+      const auto = !chosen && x.note ? await guess(type === 'income' ? `received ${x.amount} ${x.note}` : `spent ${x.amount} on ${x.note}`) : '';
+      x.category = newCat(type, chosen || auto || 'Other');
+    }
+    if (!f.isConnected) return; // cancelled while waiting
     ui.finPage = 1;
-    const note = String(fd.get('note') || '').trim(), type = canonicalTransactionType(fd.get('type')), amount = Number(fd.get('amount')), date = fd.get('date');
-    if (!type || !Number.isFinite(amount) || amount <= 0 || !isValidDateKey(date)) { toast('Enter a valid transaction type, amount and date'); return; }
-    let category = fd.get('category');
-    if (!category && note) { const r = await aiClassify(`${note} ${amount}`); category = mentionedCategory(catList(type), note) || (r.kind === type ? r.txCategory : type === 'expense' ? localClassify(`${note} ${amount}`).txCategory : ''); }
-    category = newCat(type, category || 'Other');
     snapshot();
-    state.transactions.push(makeTx({ type, amount, category, note, date }));
-    closeModal(); commit(); toast(`${type === 'income' ? 'Income' : 'Expense'} added · ${category}`, { undo: true });
+    entries.forEach(x => state.transactions.push(makeTx({ type, date, ...x })));
+    closeModal(); commit(); toast(many ? `${entries.length} items added · ${money(entries.reduce((n, x) => n + x.amount, 0))}` : `${type === 'income' ? 'Income' : 'Expense'} added · ${entries[0].category}`, { undo: true });
   } else if (f.id === 'category-form') {
     changeCategories(() => addCategory(state, ui.catTab, fd.get('name'), fd.get('icon')), 'Category added');
   } else if (f.id === 'edit-category-form') {
@@ -752,8 +801,8 @@ document.addEventListener('submit', async e => {
     closeModal(); commit(); toast('Task updated', { undo: true });
   } else if (f.id === 'edit-tx-form') {
     const t = state.transactions.find(x => x.id === f.dataset.id); if (!t) return closeModal();
-    const amount = Number(fd.get('amount')), date = fd.get('date');
-    if (!Number.isFinite(amount) || amount <= 0 || !isValidDateKey(date)) { toast('Enter a valid amount and date'); return; }
+    const amount = evalAmount(fd.get('amount')), date = fd.get('date');
+    if (!(amount > 0) || !isValidDateKey(date)) { toast('Enter a valid amount and date'); return; }
     snapshot(); Object.assign(t, { amount, category: newCat(t.type, fd.get('category')), note: String(fd.get('note') || '').trim(), date });
     closeModal(); commit(); toast('Transaction updated', { undo: true });
   }

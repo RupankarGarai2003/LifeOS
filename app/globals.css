@@ -303,3 +303,11 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .item-dates li .icon-btn{margin-left:2px}
 .budget-items li{align-items:center}
 .budget-items li>div.li-actions{display:flex;flex-direction:row;align-items:center;gap:2px;flex-shrink:0}
+
+/* Categories page */
+.cat-row{display:flex;align-items:center;gap:10px;padding:9px 2px;border-top:1px solid var(--line)}
+.cat-row .task-info{flex:1;min-width:0;overflow-wrap:anywhere}
+.cat-icon{width:36px;height:36px;display:grid;place-items:center;border-radius:10px;background:var(--surface-2);flex:none;font-size:17px}
+.cat-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.cat-form .grow{min-width:140px}.cat-add{margin-bottom:12px}
+.cat-icon-input{width:56px;text-align:center}
+.cat-row .icon-btn:disabled{opacity:.3;cursor:not-allowed;background:none;color:var(--muted)}

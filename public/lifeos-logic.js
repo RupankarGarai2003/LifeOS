@@ -65,6 +65,115 @@ export function canonicalTransactionType(value) {
 export const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Bonus', 'Refund', 'Gift', 'Other'];
 export const REPEATS = ['None', 'Daily', 'Weekdays', 'Weekly', 'Monthly'];
 
+/* ---------- user-managed categories ----------
+   Each entry is { name, icon, base? }. `base` remembers which built-in a category
+   started as, so smart add still finds it after a rename. */
+export const CATEGORY_TYPES = ['todo', 'expense', 'income'];
+export const FALLBACK_BASE = { todo: 'Personal', expense: 'Other', income: 'Other' };
+export const CATEGORY_NAME_MAX = 30;
+const BUILT_IN = { todo: TODO_CATEGORIES, expense: EXPENSE_CATEGORIES, income: INCOME_CATEGORIES };
+const CANONICAL = { todo: canonicalTodoCategory, expense: canonicalExpenseCategory, income: canonicalIncomeCategory };
+const BUILT_IN_ICONS = {
+  Work: '💼', Personal: '👤', Health: '❤️', Finance: '💰', Learning: '📚', Home: '🏠', Errands: '🛒', Social: '👥',
+  Food: '🍽️', Groceries: '🥦', Transport: '🚗', Bills: '🧾', Essential: '📌', Housing: '🏡', Shopping: '🛍️', Entertainment: '🎬',
+  Education: '🎓', 'Personal care': '🧴', Gifts: '🎁', Other: '📦', Salary: '💵', Freelance: '💻', Bonus: '🎉', Refund: '↩️', Gift: '🎁'
+};
+// Works for any script, so names in Hindi, Bengali etc. stay distinct.
+export const categoryKey = value => String(value ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+export const defaultCategories = () => Object.fromEntries(CATEGORY_TYPES.map(type => [type, BUILT_IN[type].map(name => ({ name, icon: BUILT_IN_ICONS[name] || '📌', base: name }))]));
+export const fallbackCategory = (list, type) => list.find(c => c.base === FALLBACK_BASE[type]) || list[0];
+export const findCategory = (list, value) => list.find(c => c.name === value) || list.find(c => categoryKey(c.name) && categoryKey(c.name) === categoryKey(value));
+
+export function cleanCategories(raw) {
+  const defaults = defaultCategories();
+  return Object.fromEntries(CATEGORY_TYPES.map(type => {
+    if (!Array.isArray(raw?.[type])) return [type, defaults[type]];
+    const list = [];
+    raw[type].forEach(item => {
+      const name = String(item?.name ?? '').trim();
+      if (!categoryKey(name) || findCategory(list, name)) return;
+      list.push({ name, icon: String(item.icon || '📌'), ...(item.base ? { base: String(item.base) } : {}) });
+    });
+    if (!list.some(c => c.base === FALLBACK_BASE[type])) {
+      const fallback = defaults[type].find(c => c.base === FALLBACK_BASE[type]);
+      const same = findCategory(list, fallback.name);
+      if (same) same.base = fallback.base; else list.push(fallback);
+    }
+    return [type, list];
+  }));
+}
+/* For saved records: match the user's list (then old spellings); keep unknown names. */
+export function resolveCategory(list, type, value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return fallbackCategory(list, type).name;
+  const exact = findCategory(list, raw);
+  if (exact) return exact.name;
+  const canonical = CANONICAL[type](raw);
+  const match = list.find(c => c.base === canonical) || findCategory(list, canonical);
+  return match ? match.name : raw;
+}
+/* For new entries: always returns a category that exists. */
+export function pickCategory(list, type, value) {
+  return findCategory(list, resolveCategory(list, type, value))?.name || fallbackCategory(list, type).name;
+}
+/* A user's own category named in free text ("vet visit pets"). */
+export function mentionedCategory(list, text) {
+  const words = s => ` ${String(s).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()} `;
+  const haystack = words(text);
+  return list.filter(c => !c.base && haystack.includes(words(c.name))).sort((a, b) => b.name.length - a.name.length)[0]?.name || '';
+}
+export function categoryNameError(list, value, current = '') {
+  const name = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (!categoryKey(name)) return 'Enter a category name with at least one letter or number.';
+  if (name.length > CATEGORY_NAME_MAX) return `Keep the name to ${CATEGORY_NAME_MAX} characters or fewer.`;
+  if (name in {}) return 'That name is reserved. Choose another one.';
+  const clash = list.find(c => c.name !== current && categoryKey(c.name) === categoryKey(name));
+  return clash ? `“${clash.name}” already exists.` : '';
+}
+const recordsFor = (state, type) => type === 'todo' ? state.tasks : state.transactions.filter(t => t.type === type);
+export function categoryUsage(state, type, name) {
+  const budgets = type === 'expense' ? Object.values(state.settings.monthlyBudgets || {}).filter(m => m[name] !== undefined).length : 0;
+  return { records: recordsFor(state, type).filter(r => r.category === name).length, budgets };
+}
+/* Re-point records and budgets. Budgets landing on the same month are added together. */
+function moveCategory(state, type, from, to) {
+  recordsFor(state, type).forEach(r => { if (r.category === from) r.category = to; });
+  if (type !== 'expense') return;
+  Object.values(state.settings.monthlyBudgets || {}).forEach(month => {
+    if (month[from] === undefined) return;
+    month[to] = (Number(month[to]) || 0) + Number(month[from]);
+    delete month[from];
+  });
+}
+export function addCategory(state, type, value, icon) {
+  const list = state.settings.categories[type], error = categoryNameError(list, value);
+  if (error) return error;
+  list.push({ name: String(value).replace(/\s+/g, ' ').trim(), icon: String(icon || '').trim() || '📌' });
+  return '';
+}
+export function editCategory(state, type, current, value, icon) {
+  const list = state.settings.categories[type], item = list.find(c => c.name === current);
+  if (!item) return 'That category no longer exists.';
+  const name = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (name !== current) {
+    const error = categoryNameError(list, name, current);
+    if (error) return error;
+    item.name = name;
+    moveCategory(state, type, current, name);
+  }
+  item.icon = String(icon || '').trim() || '📌';
+  return '';
+}
+export function deleteCategory(state, type, name, moveTo) {
+  const list = state.settings.categories[type], item = list.find(c => c.name === name);
+  if (!item) return 'That category no longer exists.';
+  if (item.base === FALLBACK_BASE[type]) return 'The default category can’t be deleted.';
+  const target = list.find(c => c.name === moveTo && c !== item) || fallbackCategory(list, type);
+  moveCategory(state, type, name, target.name);
+  state.settings.categories[type] = list.filter(c => c !== item);
+  return '';
+}
+
 /* ---------- recurrence ---------- */
 export function nextDue(rep, k) {
   const d = toDate(k);

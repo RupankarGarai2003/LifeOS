@@ -311,3 +311,10 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .cat-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.cat-form .grow{min-width:140px}.cat-add{margin-bottom:12px}
 .cat-icon-input{width:56px;text-align:center}
 .cat-row .icon-btn:disabled{opacity:.3;cursor:not-allowed;background:none;color:var(--muted)}
+
+/* Calculator and item amounts */
+.calc-keys{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.calc-keys button{width:40px;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);font-size:17px}
+.calc-result{margin-left:auto;font-weight:800;color:var(--accent)}
+.tx-item small{display:block;text-align:right;color:var(--accent)}
+.tx-items-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-weight:700;font-size:13px}

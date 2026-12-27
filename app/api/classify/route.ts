@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!(await verifyFirebaseUser(token))) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  let body: { text?: string; today?: string; weekday?: string };
+  let body: { text?: string; today?: string; weekday?: string; categories?: Record<string, unknown> };
   try {
     body = await req.json();
   } catch {
@@ -35,12 +35,22 @@ export async function POST(req: Request) {
   if (!text) return NextResponse.json({ error: "Empty" }, { status: 400 });
   const today = /^\d{4}-\d\d-\d\d$/.test(body.today ?? "") ? body.today : new Date().toISOString().slice(0, 10);
 
+  // The user's own category names; built-ins are used when none are sent.
+  const names = (type: string, defaults: string) => {
+    const list = body.categories?.[type];
+    const clean = Array.isArray(list) ? list.slice(0, 60).map((n) => String(n).replace(/[\r\n",]+/g, " ").trim().slice(0, 30)).filter(Boolean) : [];
+    return clean.length ? clean.join(", ") : defaults;
+  };
+  const todoNames = names("todo", "Work, Personal, Health, Finance, Learning, Home, Errands, Social");
+  const expenseNames = names("expense", "Food, Groceries, Transport, Bills, Essential, Housing, Shopping, Health, Entertainment, Education, Personal care, Gifts, Other");
+  const incomeNames = names("income", "Salary, Freelance, Bonus, Refund, Gift, Other");
+
   const system = `You file short personal notes into a Todo list or a Finance ledger. Today is ${today} (${body.weekday ?? ""}).
 Reply with ONLY a JSON object, no prose, no code fences:
 {"kind":"todo"|"expense"|"income","title":string,"amount":number|null,"category":string,"due":"YYYY-MM-DD"|null,"repeat":"None"|"Daily"|"Weekdays"|"Weekly"|"Monthly","priority":"High"|"Medium"|"Low"}
 Rules: kind "expense"/"income" only when money was actually spent/received (past tense or an explicit amount); reminders and plans are "todo", even if they mention money.
-"title" is a short clean description without the amount, date or recurrence words. For todo, category is one of Work, Personal, Health, Finance, Learning, Home, Errands, Social.
-For expense, category is one of Food, Groceries, Transport, Bills, Essential, Housing, Shopping, Health, Entertainment, Education, Personal care, Gifts, Other. For income: Salary, Freelance, Bonus, Refund, Gift, Other.
+"title" is a short clean description without the amount, date or recurrence words. For todo, category is one of ${todoNames}.
+For expense, category is one of ${expenseNames}. For income: ${incomeNames}.
 "due" is the resolved date for todos (default today), or the date of the transaction; preserve any explicit calendar date or relative date. Currency is INR unless stated.`;
 
   try {

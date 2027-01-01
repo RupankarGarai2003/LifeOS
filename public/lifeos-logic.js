@@ -286,7 +286,7 @@ const EXPENSE_MAP = [
   ['Health', /(doctor|medicine|pharmacy|hospital|clinic|gym|medical|dentist|lab test|checkup)/i],
   ['Education', /(course|\bbook|tuition|school|college|exam|udemy|stationery|coaching)/i],
   ['Shopping', /(amazon|flipkart|myntra|shirt|shoes|clothes|dress|shopping|gadget|headphone|jeans|bag\b)/i],
-  ['Personal care', /(salon|haircut|\bspa\b|grooming|skincare)/i],
+  ['Personal care', /(salon|haircut|\bspa\b|grooming|skincare|\bsoaps?\b|shampoo|conditioner|tooth ?(paste|brush)|face ?wash|body ?wash|deodorant|razor|sanitary)/i],
   ['Gifts', /(gift|donat|charity|tip\b)/i],
   ['Housing', /(\brent\b|maintenance|furniture|repair|plumber|electrician)/i],
   ['Essential', /(cooking gas|\blpg\b|\bgas cylinder\b|\bgas refill\b|\bgas\b)/i],

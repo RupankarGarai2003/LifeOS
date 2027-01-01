@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20261228';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270101';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -271,16 +271,25 @@ function refreshCalc(form) {
   const left = Math.round((value - sumItems) * 100) / 100;
   $('#tx-items-total', form).textContent = `Items total ${money(sumItems)}${Number.isFinite(left) && left ? ` · ${money(Math.abs(left))} ${left > 0 ? 'left to assign' : 'over the total'}` : ''}`;
 }
+// A category you used for this item before wins over the keyword guess.
+function itemCategory(type, name) {
+  const last = lastTxWithNote(name);
+  if (last?.type === type) return last.category;
+  return mentionedCategory(catList(type), name) || newCat(type, localClassify(type === 'income' ? `received 1 ${name}` : `spent 1 on ${name}`, today()).txCategory);
+}
 function renderItems(form) {
   const items = splitItems(form.elements.note.value), box = $('#tx-items');
-  const old = $$('.tx-item', box).map(el => [el.dataset.name, $('input', el).value]);
+  const type = form.elements.type.value === 'income' ? 'income' : 'expense';
+  const old = $$('.tx-item', box).map(el => { const s = $('select', el); return [el.dataset.name, $('input', el).value, s.dataset.picked && el.dataset.type === type ? s.value : '']; });
   const many = items.length > 1;
   // keep typed amounts while the description is being edited
   box.innerHTML = !many ? '' : items.map((name, i) => {
     const kept = old.find(o => o[0] === name) || (old.length === items.length ? old[i] : null);
-    return `<div class="tx-item" data-name="${esc(name)}"><label>${esc(name)}${calcInput('item', kept?.[1] || '', 'required placeholder="Amount"')}<small></small></label></div>`;
+    const picked = kept?.[2] || '';
+    return `<div class="tx-item" data-name="${esc(name)}" data-type="${type}"><label>${esc(name)}${calcInput('item', kept?.[1] || '', 'required placeholder="Amount"')}<small></small></label><select class="field" name="itemCategory" aria-label="Category for ${esc(name)}" ${picked ? 'data-picked="1"' : ''}>${catOpts(type, picked || itemCategory(type, name))}</select></div>`;
   }).join('') + `<div class="tx-items-foot"><output id="tx-items-total"></output><button type="button" class="link-btn" data-act="split-items">Split total equally</button></div>`;
   form.elements.amount.required = !many;
+  $('#tx-category-wrap').hidden = many; // each item has its own category
   $('#tx-amount-label').textContent = many ? 'Total bill (optional)' : 'Amount';
   refreshCalc(form);
 }
@@ -601,7 +610,7 @@ function addTxModal() {
     <div class="row2"><label>Type<select class="field" name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Date<input class="field" type="date" name="date" value="${esc(date)}" required></label></div>
     <label><span id="tx-amount-label">Amount</span>${calcInput('amount', '', 'required placeholder="0.00 or 120+35"')}</label>${calcKeys()}
     <label>Description<input class="field" name="note" list="tx-notes" autocomplete="off" placeholder="One item, or several: chicken, egg"></label><div id="tx-items"></div><datalist id="tx-notes">${noteSuggestions().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
-    <label>Category<select class="field" name="category" id="tx-category"><option value="">✨ Auto (AI)</option>${catOpts('expense')}</select></label>
+    <label id="tx-category-wrap">Category<select class="field" name="category" id="tx-category"><option value="">✨ Auto (AI)</option>${catOpts('expense')}</select></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add transaction</button></div></form>`);
 }
 
@@ -713,7 +722,9 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-ac
 document.addEventListener('change', e => { const el = e.target.closest('[data-act="select-task"]'); if (!el) return; el.checked ? ui.selectedTaskIds.add(el.dataset.id) : ui.selectedTaskIds.delete(el.dataset.id); render(); });
 document.addEventListener('change', e => {
   const typeSelect = e.target.closest('#tx-form [name="type"]');
-  if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">✨ Auto (AI)</option>' + catOpts(typeSelect.value === 'income' ? 'income' : 'expense'); return; }
+  if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">✨ Auto (AI)</option>' + catOpts(typeSelect.value === 'income' ? 'income' : 'expense'); renderItems(typeSelect.form); return; }
+  const itemCat = e.target.closest('#tx-form [name="itemCategory"]');
+  if (itemCat) { itemCat.dataset.picked = '1'; return; }
   const el = e.target.closest('.date-pager'); if (!el || !/^\d{4}-\d\d-\d\d$/.test(el.value)) return;
   ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
 });
@@ -755,14 +766,15 @@ document.addEventListener('submit', async e => {
   } else if (f.id === 'tx-form') {
     const note = String(fd.get('note') || '').trim(), type = canonicalTransactionType(fd.get('type')), date = fd.get('date'), chosen = fd.get('category');
     const items = splitItems(note), many = items.length > 1, total = evalAmount(fd.get('amount'));
-    const entries = many ? fd.getAll('item').map((v, i) => ({ note: items[i], amount: evalAmount(v) })) : [{ note, amount: total }];
+    const entries = many ? fd.getAll('item').map((v, i) => ({ note: items[i], amount: evalAmount(v), picked: fd.getAll('itemCategory')[i] })) : [{ note, amount: total }];
     if (!type || !isValidDateKey(date) || entries.some(x => !(x.amount > 0))) { toast('Enter a valid date and an amount above zero for each item'); return; }
     if (many && String(fd.get('amount')).trim() && !(Math.abs(entries.reduce((n, x) => n + x.amount, 0) - total) < 0.005)) { toast('Items don’t add up to the total bill. Fix an amount or clear the total.'); return; }
-    // one AI lookup for a single entry; items are sorted on this device, one by one
-    const guess = async text => mentionedCategory(catList(type), text) || (many ? localClassify(text, today()) : await aiClassify(text)).txCategory;
+    // items carry the category chosen in their row; a single entry may ask the AI
+    const guess = async text => mentionedCategory(catList(type), text) || (await aiClassify(text)).txCategory;
     for (const x of entries) {
-      const auto = !chosen && x.note ? await guess(type === 'income' ? `received ${x.amount} ${x.note}` : `spent ${x.amount} on ${x.note}`) : '';
-      x.category = newCat(type, chosen || auto || 'Other');
+      const auto = !many && !chosen && x.note ? await guess(type === 'income' ? `received ${x.amount} ${x.note}` : `spent ${x.amount} on ${x.note}`) : '';
+      x.category = newCat(type, (many ? x.picked : chosen) || auto || 'Other');
+      delete x.picked;
     }
     if (!f.isConnected) return; // cancelled while waiting
     ui.finPage = 1;

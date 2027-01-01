@@ -321,4 +321,5 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .tx-item label{position:relative}
 .tx-item small{position:absolute;right:0;top:0;color:var(--accent)}
 #tx-category-wrap[hidden]{display:none}
+.account-panel{margin:0 0 16px}.account-panel .stats-grid{margin:12px 0 0}
 .tx-items-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-weight:700;font-size:13px}

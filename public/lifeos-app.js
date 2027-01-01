@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270101';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270102';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -56,7 +56,7 @@ function normalize(x) {
     const type = canonicalTransactionType(t.type), amount = Number(t.amount);
     if (!type || !Number.isFinite(amount) || amount <= 0 || !isValidDateKey(t.date)) return null;
     const rawCategory = String(t.category || 'Other');
-    return { id: String(t.id || uid()), type, amount, category: resolveCategory(categories[type], type, rawCategory), date: t.date, note: String(t.note || ''), createdAt: String(t.createdAt || '') };
+    return { id: String(t.id || uid()), type, amount, category: resolveCategory(categories[type], type, rawCategory), date: t.date, note: String(t.note || ''), createdAt: String(t.createdAt || ''), account: ['Cash', 'UPI', 'Bank', 'Card'].includes(t.account) ? t.account : '' };
   }).filter(Boolean);
 
   const monthlyBudgets = {};
@@ -208,12 +208,26 @@ function makeTask(o) {
   const repeat = REPEATS.includes(o.repeat) ? o.repeat : 'None';
   return { id: uid(), title: String(o.title || 'Untitled').trim().slice(0, 140), due: isValidDateKey(o.due) ? o.due : today(), priority: ['High', 'Medium', 'Low'].includes(o.priority) ? o.priority : 'Medium', category: newCat('todo', o.category), repeat, seriesId: repeat !== 'None' ? uid() : '', notes: o.notes || '', done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() };
 }
+/* ---------- accounts ---------- */
+const ACCOUNTS = ['Cash', 'UPI', 'Bank', 'Card'];
+const lastAccount = () => state.transactions.findLast(t => t.account)?.account || 'Cash';
+const mentionedAccount = text => /\bcash\b/i.test(text) ? 'Cash' : /\b(upi|g ?pay|phone ?pe|paytm)\b/i.test(text) ? 'UPI' : /\b(credit|debit) card\b|\bby card\b/i.test(text) ? 'Card' : /\bbank\b/i.test(text) ? 'Bank' : '';
+const accountOpts = sel => ACCOUNTS.map(a => `<option ${a === sel ? 'selected' : ''}>${a}</option>`).join('');
+const accountNet = a => state.transactions.filter(t => t.account === a && t.date <= today()).reduce((n, t) => n + (t.type === 'income' ? t.amount : -t.amount), 0);
+const accountBalance = a => Math.round(((Number(state.settings.openingBalances?.[a]) || 0) + accountNet(a)) * 100) / 100;
+function accountsPanel() {
+  const unassigned = state.transactions.filter(t => !t.account).length;
+  return `<section class="panel account-panel"><div class="panel-head"><div><div class="panel-title">Account balances</div><small class="muted">As of today${unassigned ? ` · ${unassigned} older entries have no account (edit them to add one)` : ''}</small></div><button class="link-btn" type="button" data-act="set-balances">Set balances</button></div><div class="grid stats-grid">${ACCOUNTS.map(a => stat(a, money(accountBalance(a)), 'Current balance', accountBalance(a) < 0 ? 'bad' : '')).join('')}</div></section>`;
+}
+function balancesModal() {
+  openModal(`<form id="balances-form"><h2>Set balances</h2><p class="muted">Enter what each account holds right now. For a card with money due, use a minus sign.</p>${ACCOUNTS.map(a => `<label>${a}<input class="field" type="number" step="0.01" name="${a}" value="${accountBalance(a)}"></label>`).join('')}<div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save balances</button></div></form>`);
+}
 function makeTx(o) {
   const type = canonicalTransactionType(o.type), amount = Number(o.amount);
   if (!type || !Number.isFinite(amount) || amount <= 0) throw new Error('Invalid transaction type or amount');
   const date = isValidDateKey(o.date) ? o.date : today();
   const category = newCat(type, o.category);
-  return { id: uid(), type, amount, category, date, note: o.note || '', createdAt: new Date().toISOString() };
+  return { id: uid(), type, amount, category, date, note: o.note || '', account: ACCOUNTS.includes(o.account) ? o.account : '', createdAt: new Date().toISOString() };
 }
 /* route a free-text entry into Todo or Finance */
 function applySmart(r, raw, force) {
@@ -228,9 +242,9 @@ function applySmart(r, raw, force) {
     if (!(r.amount > 0)) { lastSnapshot = null; toast('Couldn’t find an amount — try “spent 250 on lunch”'); return; }
     const type = kind === 'income' ? 'income' : 'expense';
     ui.finPage = 1;
-    state.transactions.push(makeTx({ type, amount: r.amount, category: r.kind === type ? r.txCategory : mentionedCategory(catList(type), raw) || (type === 'income' ? 'Other' : localClassify(raw).txCategory), note: r.txNote, date: r.due || today() }));
+    state.transactions.push(makeTx({ type, amount: r.amount, category: r.kind === type ? r.txCategory : mentionedCategory(catList(type), raw) || (type === 'income' ? 'Other' : localClassify(raw).txCategory), note: r.txNote, date: r.due || today(), account: mentionedAccount(raw) || lastAccount() }));
     commit();
-    toast(`Added to Finance · ${type === 'income' ? '+' : '−'}${money(r.amount)} · ${state.transactions.at(-1).category}`, { undo: true, alt: { label: 'Make it a task', run: () => { undo(); applySmart(r, raw, 'todo'); } } });
+    toast(`Added to Finance · ${type === 'income' ? '+' : '−'}${money(r.amount)} · ${state.transactions.at(-1).category} · ${state.transactions.at(-1).account}`, { undo: true, alt: { label: 'Make it a task', run: () => { undo(); applySmart(r, raw, 'todo'); } } });
   }
 }
 
@@ -323,7 +337,7 @@ function taskRow(t, selectable = false) {
 const group = (title, list, tone = '') => list.length ? `<div class="group ${tone}"><div class="group-title">${title} <b>${list.length}</b></div>${list.map(taskRow).join('')}</div>` : '';
 const empty = (icon, title, sub) => `<div class="empty"><div class="empty-icon">${icon}</div><strong>${title}</strong><p>${sub}</p></div>`;
 function txRow(t) {
-  return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span></div></div>
+  return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${t.account}</span>` : ''}</div></div>
     <div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`;
 }
 
@@ -395,7 +409,7 @@ function dashboard() {
   <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
   ${coachPanel()}
   <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses across all dates</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
-    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
+    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${t.account}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
   </section>
   <div class="grid analytics-grid"><section class="panel chart-panel"><div class="panel-head"><div><div class="panel-title">14-day cash flow</div><small class="muted">Daily income compared with expenses</small></div><button class="link-btn" data-act="go" data-page="finance">Finance →</button></div>${cashflowChart(14)}</section><section class="panel chart-panel"><div class="panel-title">This month · expense mix</div><small class="muted">Where your money is going</small>${categoryDonut(state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)))}</section></div>
   <div class="grid dash-grid"><div>
@@ -479,10 +493,10 @@ const prevMonthKey = month => { const [y, m] = month.split('-').map(Number); con
 function searchResults(q) {
   q = String(q || '').trim().toLowerCase();
   if (!q) return '';
-  const hits = state.transactions.filter(t => `${t.note || ''} ${t.category} ${t.amount} ${t.date}`.toLowerCase().includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const hits = state.transactions.filter(t => `${t.note || ''} ${t.category} ${t.account} ${t.amount} ${t.date}`.toLowerCase().includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   if (!hits.length) return `<div class="chart-empty">No transactions match “${esc(q)}”.</div>`;
   const spent = sum(hits, 'expense'), earned = sum(hits, 'income');
-  return `<div class="search-summary"><b>${hits.length}</b> match${hits.length === 1 ? '' : 'es'} · spent ${money(spent)}${earned ? ` · income ${money(earned)}` : ''}</div>${hits.slice(0, 50).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span><span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`).join('')}${hits.length > 50 ? `<small class="muted">Showing the latest 50 of ${hits.length}.</small>` : ''}`;
+  return `<div class="search-summary"><b>${hits.length}</b> match${hits.length === 1 ? '' : 'es'} · spent ${money(spent)}${earned ? ` · income ${money(earned)}` : ''}</div>${hits.slice(0, 50).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${t.account}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`).join('')}${hits.length > 50 ? `<small class="muted">Showing the latest 50 of ${hits.length}.</small>` : ''}`;
 }
 
 /* ---------- Finance ---------- */
@@ -492,6 +506,7 @@ function financePage() {
   const cmp = `vs previous day ${money(other)}`;
   return head('Finance', `Transactions · ${fmtDay(k)}`, '')
   + `<div class="toolbar">${pager('fin', day)}<form id="limit-form" class="limit-form"><label>Daily limit <input class="field sm" name="limit" type="number" min="0" step="1" value="${lim || ''}" placeholder="off"></label><button class="secondary-btn compact" type="submit">Set</button></form></div>`
+  + accountsPanel()
   + `<section class="panel search-panel"><input class="field" id="fin-search" type="search" placeholder="🔍 Search all transactions — e.g. chicken, petrol, 250" value="${esc(ui.finSearch || '')}" autocomplete="off"><div id="fin-search-results">${searchResults(ui.finSearch)}</div></section>`
   + `<section class="panel list-panel finance-transactions"><div class="panel-head"><div><div class="panel-title">${esc(fmtDay(k))} transactions</div><small class="muted">${allTransactions.length} entries for this date</small></div><button class="primary-btn compact" type="button" data-act="add-tx">＋ Transaction</button></div>${list.map(txRow).join('') || empty('₹', 'No transactions for this date', 'Choose another date or add a transaction.')}${listPagination('fin', ui.finPage, allTransactions.length)}</section>`
   + `<div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>`
@@ -512,7 +527,7 @@ function exportMonthReport(month) {
     .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   const income = sum(transactions, 'income'), expense = sum(transactions, 'expense');
   const rows = [
-    ['Record Type', 'Date', 'Description', 'Transaction Type', 'Category', 'Amount', 'Currency'],
+    ['Record Type', 'Date', 'Description', 'Transaction Type', 'Category', 'Amount', 'Currency', 'Account'],
     ['SUMMARY', month, 'Total income', 'income', '', income, currency],
     ['SUMMARY', month, 'Total expenses', 'expense', '', expense, currency],
     ['SUMMARY', month, 'Net savings', 'net', '', income - expense, currency],
@@ -526,7 +541,7 @@ function exportMonthReport(month) {
       const [type, ...categoryParts] = key.split(' · ');
       return ['CATEGORY TOTAL', month, `${type} · ${categoryParts.join(' · ')}`, type, categoryParts.join(' · '), amount, currency];
     }),
-    ...transactions.map(t => ['TRANSACTION', t.date, t.note || t.category, t.type, t.category, t.amount, currency])
+    ...transactions.map(t => ['TRANSACTION', t.date, t.note || t.category, t.type, t.category, t.amount, currency, t.account])
   ];
   const csvCell = value => {
     let text = String(value ?? '');
@@ -610,6 +625,7 @@ function addTxModal() {
     <div class="row2"><label>Type<select class="field" name="type"><option value="expense">Expense</option><option value="income">Income</option></select></label><label>Date<input class="field" type="date" name="date" value="${esc(date)}" required></label></div>
     <label><span id="tx-amount-label">Amount</span>${calcInput('amount', '', 'required placeholder="0.00 or 120+35"')}</label>${calcKeys()}
     <label>Description<input class="field" name="note" list="tx-notes" autocomplete="off" placeholder="One item, or several: chicken, egg"></label><div id="tx-items"></div><datalist id="tx-notes">${noteSuggestions().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+    <label>Account<select class="field" name="account">${accountOpts(lastAccount())}</select></label>
     <label id="tx-category-wrap">Category<select class="field" name="category" id="tx-category"><option value="">✨ Auto (AI)</option>${catOpts('expense')}</select></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Confirm &amp; add transaction</button></div></form>`);
 }
@@ -627,7 +643,7 @@ function editTxModal(id) {
   const t = state.transactions.find(x => x.id === id); if (!t) return;
   openModal(`<form id="edit-tx-form" data-id="${esc(id)}"><h2>Edit ${t.type}</h2>
     <div class="row2"><label>Amount${calcInput('amount', t.amount, 'required')}</label><label>Category<select class="field" name="category">${catOpts(t.type, t.category)}</select></label></div>
-    ${calcKeys()}<label>Note<input class="field" name="note" value="${esc(t.note)}"></label>
+    ${calcKeys()}<label>Account<select class="field" name="account"><option value="">Not set</option>${accountOpts(t.account)}</select></label><label>Note<input class="field" name="note" value="${esc(t.note)}"></label>
     <label>Transaction date<input class="field" type="date" name="date" value="${esc(t.date)}" required></label>
     <div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save</button></div></form>`);
 }
@@ -704,9 +720,10 @@ document.addEventListener('click', e => {
   else if (a === 'items-more') { const sc = el.dataset.scope; ui.itemsAll[ui.itemsAll.has(sc) ? 'delete' : 'add'](sc); render(); }
   else if (a === 'edit-budget') { ui.editingBudget = el.dataset.key; render(); setTimeout(() => $('#edit-budget-form input')?.select(), 30); }
   else if (a === 'cancel-edit-budget') { ui.editingBudget = ''; render(); }
-  else if (a === 'repeat-tx') { const t = state.transactions.find(x => x.id === el.dataset.id); if (t) { snapshot(); state.transactions.push(makeTx({ type: t.type, amount: t.amount, category: t.category, note: t.note, date: today() })); commit(); toast(`Added again today · ${t.note || t.category} ${money(t.amount)}`, { undo: true }); } }
+  else if (a === 'repeat-tx') { const t = state.transactions.find(x => x.id === el.dataset.id); if (t) { snapshot(); state.transactions.push(makeTx({ type: t.type, amount: t.amount, category: t.category, note: t.note, account: t.account, date: today() })); commit(); toast(`Added again today · ${t.note || t.category} ${money(t.amount)}`, { undo: true }); } }
   else if (a === 'copy-budgets') { const month = el.dataset.month, prev = state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}; state.settings.monthlyBudgets ||= {}; state.settings.monthlyBudgets[month] ||= {}; let n = 0; Object.entries(prev).forEach(([c, v]) => { if (!state.settings.monthlyBudgets[month][c]) { state.settings.monthlyBudgets[month][c] = v; n++; } }); save(); render(); toast(n ? `Copied ${n} budget${n === 1 ? '' : 's'} from ${prevMonthKey(month)}` : 'Nothing new to copy'); }
   else if (a === 'close-modal') closeModal();
+  else if (a === 'set-balances') balancesModal();
   else if (a === 'calc-key') { const form = el.closest('form'), field = lastCalc?.form === form && lastCalc.isConnected ? lastCalc : form.elements.amount; field.focus(); field.setRangeText(el.dataset.key, field.selectionStart, field.selectionEnd, 'end'); refreshCalc(form); }
   else if (a === 'split-items') {
     const form = el.closest('form'), total = evalAmount(form.elements.amount.value), rows = $$('.tx-item input', form);
@@ -779,7 +796,7 @@ document.addEventListener('submit', async e => {
     if (!f.isConnected) return; // cancelled while waiting
     ui.finPage = 1;
     snapshot();
-    entries.forEach(x => state.transactions.push(makeTx({ type, date, ...x })));
+    entries.forEach(x => state.transactions.push(makeTx({ type, date, account: fd.get('account'), ...x })));
     closeModal(); commit(); toast(many ? `${entries.length} items added · ${money(entries.reduce((n, x) => n + x.amount, 0))}` : `${type === 'income' ? 'Income' : 'Expense'} added · ${entries[0].category}`, { undo: true });
   } else if (f.id === 'category-form') {
     changeCategories(() => addCategory(state, ui.catTab, fd.get('name'), fd.get('icon')), 'Category added');
@@ -811,11 +828,15 @@ document.addEventListener('submit', async e => {
       else { const sid = t.seriesId || uid(); state.tasks.forEach(x => { if (x.seriesId === sid) x.repeat = repeat; }); t.repeat = repeat; t.seriesId = sid; if (!t.due) t.due = today(); }
     }
     closeModal(); commit(); toast('Task updated', { undo: true });
+  } else if (f.id === 'balances-form') {
+    snapshot();
+    state.settings.openingBalances = Object.fromEntries(ACCOUNTS.map(a => [a, Math.round(((Number(fd.get(a)) || 0) - accountNet(a)) * 100) / 100]));
+    closeModal(); commit(); toast('Balances saved', { undo: true });
   } else if (f.id === 'edit-tx-form') {
     const t = state.transactions.find(x => x.id === f.dataset.id); if (!t) return closeModal();
     const amount = evalAmount(fd.get('amount')), date = fd.get('date');
     if (!(amount > 0) || !isValidDateKey(date)) { toast('Enter a valid amount and date'); return; }
-    snapshot(); Object.assign(t, { amount, category: newCat(t.type, fd.get('category')), note: String(fd.get('note') || '').trim(), date });
+    snapshot(); Object.assign(t, { amount, category: newCat(t.type, fd.get('category')), note: String(fd.get('note') || '').trim(), date, account: fd.get('account') });
     closeModal(); commit(); toast('Transaction updated', { undo: true });
   }
 });

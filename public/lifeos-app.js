@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270103';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270104';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -29,6 +29,8 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good 
 
 /* ---------- state ---------- */
 const seed = () => ({ version: 2, settings: { theme: 'light', currency: 'INR', dailyLimit: 0, categories: defaultCategories() }, tasks: [], transactions: [] });
+const DEFAULT_ACCOUNTS = ['Cash', 'UPI', 'Bank', 'Card'];
+function cleanAccount(value) { const name = String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 20); return name in {} ? '' : name; }
 function normalize(x) {
   const base = seed();
   if (!x || typeof x !== 'object' || Array.isArray(x)) return base;
@@ -38,6 +40,10 @@ function normalize(x) {
   };
   const normalizePriority = value => ({ high: 'High', medium: 'Medium', normal: 'Medium', low: 'Low' })[String(value ?? '').trim().toLowerCase()] || 'Medium';
   const categories = cleanCategories(x.settings?.categories);
+  const accounts = [];
+  const adoptAccount = value => { const name = cleanAccount(value); if (name && !accounts.some(a => a.toLowerCase() === name.toLowerCase())) accounts.push(name); };
+  (Array.isArray(x.settings?.accounts) && x.settings.accounts.length ? x.settings.accounts : DEFAULT_ACCOUNTS).forEach(adoptAccount);
+  (Array.isArray(x.transactions) ? x.transactions : []).forEach(t => adoptAccount(t?.account));
   const tasks = (Array.isArray(x.tasks) ? x.tasks : []).filter(t => t && typeof t === 'object').map(t => {
     const repeat = normalizeRepeat(t.repeat);
     const due = isValidDateKey(t.due) ? t.due : '';
@@ -56,7 +62,7 @@ function normalize(x) {
     const type = canonicalTransactionType(t.type), amount = Number(t.amount);
     if (!type || !Number.isFinite(amount) || amount <= 0 || !isValidDateKey(t.date)) return null;
     const rawCategory = String(t.category || 'Other');
-    return { id: String(t.id || uid()), type, amount, category: resolveCategory(categories[type], type, rawCategory), date: t.date, note: String(t.note || ''), createdAt: String(t.createdAt || ''), account: ['Cash', 'UPI', 'Bank', 'Card'].includes(t.account) ? t.account : '' };
+    return { id: String(t.id || uid()), type, amount, category: resolveCategory(categories[type], type, rawCategory), date: t.date, note: String(t.note || ''), createdAt: String(t.createdAt || ''), account: accounts.find(a => a.toLowerCase() === cleanAccount(t.account).toLowerCase()) || '' };
   }).filter(Boolean);
 
   const monthlyBudgets = {};
@@ -89,7 +95,7 @@ function normalize(x) {
   tasks.forEach(t => adopt('todo', t.category));
   transactions.forEach(t => adopt(t.type, t.category));
   Object.values(monthlyBudgets).forEach(month => Object.keys(month).forEach(name => adopt('expense', name)));
-  return { version: 2, settings: { ...base.settings, ...(x.settings || {}), currency, theme: x.settings?.theme === 'dark' ? 'dark' : 'light', dailyLimit: Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 0, monthlyBudgets, categories }, tasks, transactions };
+  return { version: 2, settings: { ...base.settings, ...(x.settings || {}), currency, theme: x.settings?.theme === 'dark' ? 'dark' : 'light', dailyLimit: Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : 0, monthlyBudgets, categories, accounts }, tasks, transactions };
 }
 function load() {
   try {
@@ -209,25 +215,25 @@ function makeTask(o) {
   return { id: uid(), title: String(o.title || 'Untitled').trim().slice(0, 140), due: isValidDateKey(o.due) ? o.due : today(), priority: ['High', 'Medium', 'Low'].includes(o.priority) ? o.priority : 'Medium', category: newCat('todo', o.category), repeat, seriesId: repeat !== 'None' ? uid() : '', notes: o.notes || '', done: false, completedAt: '', completedTs: '', createdAt: new Date().toISOString() };
 }
 /* ---------- accounts ---------- */
-const ACCOUNTS = ['Cash', 'UPI', 'Bank', 'Card'];
-const lastAccount = () => state.transactions.findLast(t => t.account)?.account || 'Cash';
-const mentionedAccount = text => /\bcash\b/i.test(text) ? 'Cash' : /\b(upi|g ?pay|phone ?pe|paytm)\b/i.test(text) ? 'UPI' : /\b(credit|debit) card\b|\bby card\b/i.test(text) ? 'Card' : /\bbank\b/i.test(text) ? 'Bank' : '';
-const accountOpts = sel => ACCOUNTS.map(a => `<option ${a === sel ? 'selected' : ''}>${a}</option>`).join('');
+const accounts = () => state.settings.accounts?.length ? state.settings.accounts : DEFAULT_ACCOUNTS;
+const lastAccount = () => state.transactions.findLast(t => t.account)?.account || accounts()[0];
+const mentionedAccount = text => accounts().find(a => ` ${text.toLowerCase()} `.includes(` ${a.toLowerCase()} `)) || [(/\bcash\b/i.test(text) ? 'Cash' : /\b(upi|g ?pay|phone ?pe|paytm)\b/i.test(text) ? 'UPI' : /\b(credit|debit) card\b|\bby card\b/i.test(text) ? 'Card' : /\bbank\b/i.test(text) ? 'Bank' : '')].find(a => accounts().includes(a)) || '';
+const accountOpts = sel => accounts().map(a => `<option ${a === sel ? 'selected' : ''}>${esc(a)}</option>`).join('');
 const accountNet = a => state.transactions.filter(t => t.account === a && t.date <= today()).reduce((n, t) => n + (t.type === 'income' ? t.amount : -t.amount), 0);
 const accountBalance = a => Math.round(((Number(state.settings.openingBalances?.[a]) || 0) + accountNet(a)) * 100) / 100;
 function accountsPanel() {
   const unassigned = state.transactions.filter(t => !t.account).length;
-  return `<section class="panel account-panel"><div class="panel-head"><div><div class="panel-title">Account balances</div><small class="muted">As of today${unassigned ? ` · ${unassigned} older entries have no account (edit them to add one)` : ''}</small></div><button class="link-btn" type="button" data-act="set-balances">Set balances</button></div><div class="grid stats-grid">${ACCOUNTS.map(a => stat(a, money(accountBalance(a)), 'Current balance', accountBalance(a) < 0 ? 'bad' : '')).join('')}</div></section>`;
+  return `<section class="panel account-panel"><div class="panel-head"><div><div class="panel-title">Account balances</div><small class="muted">As of today${unassigned ? ` · ${unassigned} older entries have no account (edit them to add one)` : ''}</small></div><button class="link-btn" type="button" data-act="set-balances">Set balances</button></div><div class="grid stats-grid">${accounts().map(a => stat(esc(a), money(accountBalance(a)), 'Current balance', accountBalance(a) < 0 ? 'bad' : '')).join('')}</div></section>`;
 }
 function balancesModal() {
-  openModal(`<form id="balances-form"><h2>Set balances</h2><p class="muted">Enter what each account holds right now. For a card with money due, use a minus sign.</p>${ACCOUNTS.map(a => `<label>${a}<input class="field" type="number" step="0.01" name="${a}" value="${accountBalance(a)}"></label>`).join('')}<div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save balances</button></div></form>`);
+  openModal(`<form id="balances-form"><h2>Set balances</h2><p class="muted">Enter what each account holds right now. For a card with money due, use a minus sign.</p>${accounts().map(a => `<label>${esc(a)}<input class="field" type="number" step="0.01" name="${esc(a)}" value="${accountBalance(a)}"></label>`).join('')}<div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save balances</button></div></form>`);
 }
 function makeTx(o) {
   const type = canonicalTransactionType(o.type), amount = Number(o.amount);
   if (!type || !Number.isFinite(amount) || amount <= 0) throw new Error('Invalid transaction type or amount');
   const date = isValidDateKey(o.date) ? o.date : today();
   const category = newCat(type, o.category);
-  return { id: uid(), type, amount, category, date, note: o.note || '', account: ACCOUNTS.includes(o.account) ? o.account : '', createdAt: new Date().toISOString() };
+  return { id: uid(), type, amount, category, date, note: o.note || '', account: accounts().includes(o.account) ? o.account : '', createdAt: new Date().toISOString() };
 }
 /* route a free-text entry into Todo or Finance */
 function applySmart(r, raw, force) {
@@ -337,7 +343,7 @@ function taskRow(t, selectable = false) {
 const group = (title, list, tone = '') => list.length ? `<div class="group ${tone}"><div class="group-title">${title} <b>${list.length}</b></div>${list.map(taskRow).join('')}</div>` : '';
 const empty = (icon, title, sub) => `<div class="empty"><div class="empty-icon">${icon}</div><strong>${title}</strong><p>${sub}</p></div>`;
 function txRow(t) {
-  return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${t.account}</span>` : ''}</div></div>
+  return `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${esc(t.account)}</span>` : ''}</div></div>
     <div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`;
 }
 
@@ -409,7 +415,7 @@ function dashboard() {
   <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
   ${coachPanel()}
   <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses across all dates</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
-    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${t.account}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
+    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${esc(t.account)}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
   </section>
   <div class="grid analytics-grid"><section class="panel chart-panel"><div class="panel-head"><div><div class="panel-title">14-day cash flow</div><small class="muted">Daily income compared with expenses</small></div><button class="link-btn" data-act="go" data-page="finance">Finance →</button></div>${cashflowChart(14)}</section><section class="panel chart-panel"><div class="panel-title">This month · expense mix</div><small class="muted">Where your money is going</small>${categoryDonut(state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)))}</section></div>
   <div class="grid dash-grid"><div>
@@ -496,7 +502,7 @@ function searchResults(q) {
   const hits = state.transactions.filter(t => `${t.note || ''} ${t.category} ${t.account} ${t.amount} ${t.date}`.toLowerCase().includes(q)).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   if (!hits.length) return `<div class="chart-empty">No transactions match “${esc(q)}”.</div>`;
   const spent = sum(hits, 'expense'), earned = sum(hits, 'income');
-  return `<div class="search-summary"><b>${hits.length}</b> match${hits.length === 1 ? '' : 'es'} · spent ${money(spent)}${earned ? ` · income ${money(earned)}` : ''}</div>${hits.slice(0, 50).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${t.account}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`).join('')}${hits.length > 50 ? `<small class="muted">Showing the latest 50 of ${hits.length}.</small>` : ''}`;
+  return `<div class="search-summary"><b>${hits.length}</b> match${hits.length === 1 ? '' : 'es'} · spent ${money(spent)}${earned ? ` · income ${money(earned)}` : ''}</div>${hits.slice(0, 50).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${esc(t.account)}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn" data-act="repeat-tx" data-id="${esc(t.id)}" title="Add again today" aria-label="Add again today">↻</button><button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button><button class="icon-btn danger" data-act="del-tx" data-id="${esc(t.id)}" title="Delete" aria-label="Delete">🗑</button></div>`).join('')}${hits.length > 50 ? `<small class="muted">Showing the latest 50 of ${hits.length}.</small>` : ''}`;
 }
 
 /* ---------- Finance ---------- */
@@ -565,12 +571,38 @@ function categoryRow(type, c) {
   return `<div class="cat-row"><span class="cat-icon" aria-hidden="true">${esc(c.icon)}</span><div class="task-info"><div class="task-name">${esc(c.name)}</div><div class="task-meta"><span>${catNoun(type, use.records)}</span>${use.budgets ? `<span>${use.budgets} monthly budget${use.budgets === 1 ? '' : 's'}</span>` : ''}${locked ? '<span>Default, can’t be deleted</span>' : ''}</div></div>
     <button class="icon-btn" type="button" data-act="edit-category" data-name="${esc(c.name)}" title="Edit" aria-label="Edit ${esc(c.name)}">✎</button><button class="icon-btn danger" type="button" data-act="del-category" data-name="${esc(c.name)}" title="Delete" aria-label="Delete ${esc(c.name)}" ${locked ? 'disabled' : ''}>🗑</button></div>`;
 }
+// Returns the cleaned name, or '' after telling the person why it can't be used.
+function checkAccountName(value, current = '') {
+  const name = cleanAccount(value);
+  if (!name) toast('Enter a different account name');
+  else if (accounts().some(a => a !== current && a.toLowerCase() === name.toLowerCase())) toast(`“${name}” already exists`);
+  else return name;
+  return '';
+}
+function renameAccountModal(name) {
+  openModal(`<form id="rename-account-form" data-name="${esc(name)}"><h2>Rename account</h2><label>Name<input class="field" name="name" maxlength="20" value="${esc(name)}" required></label><div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="primary-btn" type="submit">Save</button></div></form>`);
+}
+function deleteAccountModal(name) {
+  const others = accounts().filter(a => a !== name);
+  if (!others.length) { toast('Keep at least one account'); return; }
+  openModal(`<form id="delete-account-form" data-name="${esc(name)}"><h2>Delete “${esc(name)}”?</h2><p class="muted">Its transactions and balance move to the account you choose.</p><label>Move to<select class="field" name="to">${others.map(a => `<option>${esc(a)}</option>`).join('')}</select></label><div class="modal-actions"><button type="button" class="secondary-btn" data-act="close-modal">Cancel</button><button class="danger-btn" type="submit">Delete account</button></div></form>`);
+}
+// Rename, or merge into another account when "to" already exists.
+function moveAccount(from, to) {
+  const opening = { ...state.settings.openingBalances };
+  opening[to] = (Number(opening[to]) || 0) + (Number(opening[from]) || 0);
+  delete opening[from];
+  state.settings.openingBalances = opening;
+  state.settings.accounts = accounts().includes(to) ? accounts().filter(a => a !== from) : accounts().map(a => a === from ? to : a);
+  state.transactions.forEach(t => { if (t.account === from) t.account = to; });
+}
 function balancesPage() {
-  const total = ACCOUNTS.reduce((n, a) => n + accountBalance(a), 0);
+  const total = accounts().reduce((n, a) => n + accountBalance(a), 0);
   return head('Balances', `Total across accounts · ${money(total)}`, '') + accountsPanel()
-  + `<div class="grid balance-grid">${ACCOUNTS.map(a => {
+  + `<section class="panel"><form id="account-form" class="account-form"><input class="field" name="name" maxlength="20" placeholder="New account, e.g. Wallet" aria-label="Account name" required><input class="field" name="balance" type="number" step="0.01" placeholder="Current balance" aria-label="Current balance"><button class="primary-btn compact" type="submit">＋ Add account</button></form></section>`
+  + `<div class="grid balance-grid">${accounts().map(a => {
     const list = state.transactions.filter(t => t.account === a).sort((x, y) => String(y.date).localeCompare(String(x.date)) || String(y.createdAt || '').localeCompare(String(x.createdAt || '')));
-    return `<section class="panel"><div class="panel-head"><div class="panel-title">${a}</div><small class="muted">${list.length} transaction${list.length === 1 ? '' : 's'}</small></div>${list.slice(0, 5).map(txRow).join('') || empty('₹', 'Nothing yet', `Choose ${a} when you add a transaction.`)}</section>`;
+    return `<section class="panel"><div class="panel-head"><div class="panel-title">${esc(a)}</div><small class="muted">${list.length} transaction${list.length === 1 ? '' : 's'}</small><div><button class="icon-btn" type="button" data-act="edit-account" data-name="${esc(a)}" aria-label="Rename ${esc(a)}" title="Rename">✎</button><button class="icon-btn danger" type="button" data-act="del-account" data-name="${esc(a)}" aria-label="Delete ${esc(a)}" title="Delete">🗑</button></div></div>${list.slice(0, 5).map(txRow).join('') || empty('₹', 'Nothing yet', `Choose ${esc(a)} when you add a transaction.`)}</section>`;
   }).join('')}</div>`;
 }
 function categoriesPage() {
@@ -732,6 +764,8 @@ document.addEventListener('click', e => {
   else if (a === 'copy-budgets') { const month = el.dataset.month, prev = state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}; state.settings.monthlyBudgets ||= {}; state.settings.monthlyBudgets[month] ||= {}; let n = 0; Object.entries(prev).forEach(([c, v]) => { if (!state.settings.monthlyBudgets[month][c]) { state.settings.monthlyBudgets[month][c] = v; n++; } }); save(); render(); toast(n ? `Copied ${n} budget${n === 1 ? '' : 's'} from ${prevMonthKey(month)}` : 'Nothing new to copy'); }
   else if (a === 'close-modal') closeModal();
   else if (a === 'set-balances') balancesModal();
+  else if (a === 'edit-account') renameAccountModal(el.dataset.name);
+  else if (a === 'del-account') deleteAccountModal(el.dataset.name);
   else if (a === 'calc-key') { const form = el.closest('form'), field = lastCalc?.form === form && lastCalc.isConnected ? lastCalc : form.elements.amount; field.focus(); field.setRangeText(el.dataset.key, field.selectionStart, field.selectionEnd, 'end'); refreshCalc(form); }
   else if (a === 'split-items') {
     const form = el.closest('form'), total = evalAmount(form.elements.amount.value), rows = $$('.tx-item input', form);
@@ -836,9 +870,23 @@ document.addEventListener('submit', async e => {
       else { const sid = t.seriesId || uid(); state.tasks.forEach(x => { if (x.seriesId === sid) x.repeat = repeat; }); t.repeat = repeat; t.seriesId = sid; if (!t.due) t.due = today(); }
     }
     closeModal(); commit(); toast('Task updated', { undo: true });
+  } else if (f.id === 'account-form') {
+    const name = checkAccountName(fd.get('name')); if (!name) return;
+    snapshot();
+    state.settings.accounts = [...accounts(), name];
+    state.settings.openingBalances = { ...state.settings.openingBalances, [name]: Number(fd.get('balance')) || 0 };
+    commit(); toast(`${name} added`, { undo: true });
+  } else if (f.id === 'rename-account-form') {
+    const from = f.dataset.name, to = checkAccountName(fd.get('name'), from); if (!to) return;
+    if (to !== from) { snapshot(); moveAccount(from, to); }
+    closeModal(); if (to !== from) { commit(); toast('Account renamed', { undo: true }); }
+  } else if (f.id === 'delete-account-form') {
+    const from = f.dataset.name, to = fd.get('to');
+    if (!accounts().includes(from) || !accounts().includes(to) || from === to) return closeModal();
+    snapshot(); moveAccount(from, to); closeModal(); commit(); toast(`${from} deleted · moved to ${to}`, { undo: true });
   } else if (f.id === 'balances-form') {
     snapshot();
-    state.settings.openingBalances = Object.fromEntries(ACCOUNTS.map(a => [a, Math.round(((Number(fd.get(a)) || 0) - accountNet(a)) * 100) / 100]));
+    state.settings.openingBalances = Object.fromEntries(accounts().map(a => [a, Math.round(((Number(fd.get(a)) || 0) - accountNet(a)) * 100) / 100]));
     closeModal(); commit(); toast('Balances saved', { undo: true });
   } else if (f.id === 'edit-tx-form') {
     const t = state.transactions.find(x => x.id === f.dataset.id); if (!t) return closeModal();

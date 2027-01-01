@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270104';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270105';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -143,11 +143,15 @@ function byCategory(list) {
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
 }
 
+// Dashboard figures never reach back into the previous month.
+const monthStart = k => k.slice(0, 7) + '-01';
+const fromInMonth = (k, daysBack) => { const from = addDays(k, -daysBack); return from < monthStart(k) ? monthStart(k) : from; };
+const spentYesterday = () => today() === monthStart(today()) ? 0 : spentOn(yesterday());
 function cashflowChart(days = 14, end = today()) {
   const keys = Array.from({ length: days }, (_, i) => addDays(end, i - days + 1));
   const rows = keys.map(k => ({ key: k, label: toDate(k).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), income: sum(txOn(k), 'income'), expense: sum(txOn(k), 'expense') }));
   const max = Math.max(1, ...rows.flatMap(r => [r.income, r.expense]));
-  return `<div class="chart-legend"><span><i class="legend-dot income"></i>Income</span><span><i class="legend-dot expense"></i>Expense</span></div><div class="cashflow-chart" role="img" aria-label="Income and expenses for the last ${days} days">${rows.map(r => `<div class="chart-day" title="${esc(fmtDay(r.key))} · Income ${esc(money(r.income))} · Expense ${esc(money(r.expense))}"><div class="chart-pair"><i class="chart-bar income" style="height:${Math.max(r.income ? 3 : 0, r.income / max * 100)}%"></i><i class="chart-bar expense" style="height:${Math.max(r.expense ? 3 : 0, r.expense / max * 100)}%"></i></div><small>${esc(r.label)}</small></div>`).join('')}</div>`;
+  return `<div class="chart-legend"><span><i class="legend-dot income"></i>Income</span><span><i class="legend-dot expense"></i>Expense</span></div><div class="cashflow-chart" role="img" aria-label="Income and expenses, ${days} day${days === 1 ? '' : 's'}">${rows.map(r => `<div class="chart-day" title="${esc(fmtDay(r.key))} · Income ${esc(money(r.income))} · Expense ${esc(money(r.expense))}"><div class="chart-pair"><i class="chart-bar income" style="height:${Math.max(r.income ? 3 : 0, r.income / max * 100)}%"></i><i class="chart-bar expense" style="height:${Math.max(r.expense ? 3 : 0, r.expense / max * 100)}%"></i></div><small>${esc(r.label)}</small></div>`).join('')}</div>`;
 }
 const DONUT_PALETTE = ['#6658e8','#1ca77a','#e59b43','#df626b','#3995c8','#9b6bd3','#6b879e','#c47c55'];
 function donutFromEntries(rows, { label = 'Total spent', aria = 'Distribution', maxLegend = 7, detail = false } = {}) {
@@ -353,7 +357,7 @@ function insights() {
   if (over.length) out.push({ tone: 'warn', title: `${over.length} overdue task${over.length > 1 ? 's' : ''}`, body: `Start with “${over[0].title}” — waiting since ${fmtDay(over[0].due)}. Overdue tasks stay in Due until you finish them.` });
   const high = inc.filter(t => t.priority === 'High' && (!t.due || t.due === t0));
   if (high.length) out.push({ tone: 'warn', title: 'High-priority work today', body: `“${high[0].title}”${high.length > 1 ? ` and ${high.length - 1} more` : ''} should come first.` });
-  const sT = spentOn(t0), sY = spentOn(yesterday()), lim = state.settings.dailyLimit;
+  const sT = spentOn(t0), sY = spentYesterday(), lim = state.settings.dailyLimit;
   if (lim > 0 && sT > lim) out.push({ tone: 'bad', title: 'Over your daily limit', body: `You have spent ${money(sT)} against a limit of ${money(lim)}.` });
   else if (lim > 0 && sT > lim * 0.8) out.push({ tone: 'warn', title: 'Close to your daily limit', body: `${money(lim - sT)} left of ${money(lim)} today.` });
   if (sY > 0 && sT > sY * 1.2 && sT > 0) out.push({ tone: 'warn', title: 'Spending is up on yesterday', body: `${money(sT)} today vs ${money(sY)} yesterday (+${Math.round((sT / sY - 1) * 100)}%).` });
@@ -368,8 +372,8 @@ function buildCoachSummary() {
   prevMonthDate.setMonth(prevMonthDate.getMonth() - 1);
   const prevMonth = prevMonthDate.getFullYear() + '-' + String(prevMonthDate.getMonth() + 1).padStart(2, '0');
   const current = monthlyMetrics(month), previous = monthlyMetrics(prevMonth);
-  const last7 = state.transactions.filter(t => t.date >= addDays(t0, -6) && t.date <= t0);
-  const last30 = state.transactions.filter(t => t.date >= addDays(t0, -29) && t.date <= t0);
+  const last7 = state.transactions.filter(t => t.date >= fromInMonth(t0, 6) && t.date <= t0);
+  const last30 = state.transactions.filter(t => t.date >= monthStart(t0) && t.date <= t0);
   const overdue = incomplete().filter(t => t.due && t.due < t0);
   const dueToday = selectDueTasks(state.tasks, t0, t0);
   const completed30 = state.tasks.filter(t => t.done && t.completedAt >= addDays(t0, -29)).length;
@@ -393,7 +397,7 @@ function localCoachAdvice(summary) {
     else out.push({ title: 'Keep your savings momentum', body: `Your current-month savings rate is ${rate}%. Keep tracking the largest categories so this positive balance is sustained.`, priority: 'low' });
   }
   if (f.previousMonthExpense > 0 && f.monthExpense > f.previousMonthExpense * 1.15) out.push({ title: 'Review the month-on-month increase', body: `Expenses are ${Math.round((f.monthExpense / f.previousMonthExpense - 1) * 100)}% higher than last month so far. Check whether this is due to timing or a recurring cost.`, priority: 'medium' });
-  if (f.categorySpend.length) { const top = f.categorySpend[0]; out.push({ title: `Watch ${top.category} spending`, body: `${summary.currency} ${top.amount.toLocaleString('en-IN')} was spent in ${top.category} over the last 30 days. Consider a weekly limit if this category is flexible.`, priority: 'medium' }); }
+  if (f.categorySpend.length) { const top = f.categorySpend[0]; out.push({ title: `Watch ${top.category} spending`, body: `${summary.currency} ${top.amount.toLocaleString('en-IN')} was spent in ${top.category} this month. Consider a weekly limit if this category is flexible.`, priority: 'medium' }); }
   if (!out.length) out.push({ title: 'Build a useful baseline', body: 'Add a few tasks and transactions. LIFEOS can then spot spending patterns, workload pressure and practical next steps from your own activity.', priority: 'low' });
   return out.slice(0, 4);
 }
@@ -402,29 +406,55 @@ function coachPanel() {
   return `<section class="panel coach-panel" id="coach-panel"><div class="panel-head"><div><div class="panel-title">✦ LIFEOS AI Coach</div><small class="muted">Personalized suggestions from your tasks and transaction trends</small></div><button class="primary-btn compact" type="button" data-act="analyze-data">Analyze my data</button></div><div id="coach-results"><div class="coach-grid">${advice.map((a, i) => `<article class="coach-tip ${a.priority}"><span class="coach-number">0${i + 1}</span><div><strong>${esc(a.title)}</strong><p>${esc(a.body)}</p></div></article>`).join('')}</div><small class="muted coach-foot">Quick insights are calculated from your saved data on this device. Select Analyze my data for a deeper AI review when server AI is configured.</small></div></section>`;
 }
 
+/* ---------- calendar ---------- */
+const signed = t => `${t.type === 'income' ? '+' : '−'}${money(t.amount)}`;
+function shiftCalendar(step) {
+  if (ui.calView !== 'month') return addDays(ui.calDay || today(), step * (ui.calView === 'week' ? 7 : 1));
+  const d = toDate(monthStart(ui.calDay || today())); d.setMonth(d.getMonth() + step); return dkey(d);
+}
+function calendarCell(k, week) {
+  const list = txOn(k), out = sum(list, 'expense'), inc = sum(list, 'income');
+  const lines = week ? list.map(t => `<small class="${t.type}">${signed(t)}</small>`).join('') : `${inc ? `<small class="income">+${money(inc)}</small>` : ''}${out ? `<small class="expense">−${money(out)}</small>` : ''}`;
+  return `<button type="button" class="cal-cell ${k === today() ? 'is-today' : ''}" data-act="cal-open" data-day="${k}" title="${esc(list.map(signed).join('\n') || 'No transactions')}" aria-label="${esc(fmtDay(k))}: ${esc(list.map(signed).join(', ') || 'no transactions')}"><b>${Number(k.slice(8))}</b>${lines}</button>`;
+}
+function calendarPanel() {
+  const view = ui.calView || 'month', k = ui.calDay || today(), weekday = d => (toDate(d).getDay() + 6) % 7;
+  let title = fmtDay(k), body;
+  if (view === 'day') body = txOn(k).map(txRow).join('') || empty('₹', 'No transactions', 'Nothing recorded on this day.');
+  else {
+    const first = view === 'week' ? addDays(k, -weekday(k)) : monthStart(k), keys = [];
+    for (let d = first; view === 'week' ? keys.length < 7 : d.slice(0, 7) === k.slice(0, 7); d = addDays(d, 1)) keys.push(d);
+    title = view === 'week' ? `${fmtDay(keys[0])} – ${fmtDay(keys[6])}` : toDate(k).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    body = `<div class="cal-grid">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<span class="cal-head">${d}</span>`).join('')}${'<span></span>'.repeat(weekday(first))}${keys.map(d => calendarCell(d, view === 'week')).join('')}</div>`;
+  }
+  return `<section class="panel calendar-panel"><div class="panel-head"><div class="panel-title">Calendar</div><div class="item-tabs">${['month', 'week', 'day'].map(v => `<button type="button" class="${v === view ? 'on' : ''}" data-act="cal-view" data-view="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div></div>
+    <div class="cal-nav"><button type="button" class="secondary-btn compact" data-act="cal-step" data-step="-1" aria-label="Previous ${view}">‹</button><strong>${esc(title)}</strong><button type="button" class="secondary-btn compact" data-act="cal-step" data-step="1" aria-label="Next ${view}">›</button><button type="button" class="link-btn" data-act="cal-today">Today</button></div>${body}</section>`;
+}
+
 function dashboard() {
   const t0 = today(), inc = incomplete(), over = inc.filter(t => t.due && t.due < t0), dueNow = selectDueTasks(state.tasks, t0, t0).sort(taskSort);
-  const pr = progress(), sT = spentOn(t0), sY = spentOn(yesterday()), lim = state.settings.dailyLimit, max = Math.max(sT, sY, 1);
+  const pr = progress(), sT = spentOn(t0), sY = spentYesterday(), lim = state.settings.dailyLimit, max = Math.max(sT, sY, 1);
   const delta = sY ? Math.round((sT / sY - 1) * 100) : null;
   return head(greeting() + '.', 'Your day at a glance — tasks, cash flow and useful trends.', `<button class="secondary-btn" data-act="go" data-page="finance">＋ Spending</button><button class="primary-btn" data-act="go" data-page="todo">＋ Task</button>`)
   + `<div class="grid stats-grid">
     ${stat('Due now', dueNow.length, over.length ? `${over.length} overdue` : 'Nothing overdue', over.length ? 'warn' : '')}
     ${stat('Done today', pr.done, `${doneOn(yesterday()).length} done yesterday`, 'good')}
-    ${stat('Spent today', money(sT), delta === null ? 'No spending yesterday' : `${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)}% vs yesterday`, lim && sT > lim ? 'bad' : '')}
+    ${stat('Spent today', money(sT), delta === null ? (t0 === monthStart(t0) ? 'First day of the month' : 'No spending yesterday') : `${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)}% vs yesterday`, lim && sT > lim ? 'bad' : '')}
     ${stat('Income today', money(sum(txOn(t0), 'income')), `Net ${money(sum(txOn(t0), 'income') - sT)}`)}</div>
-  <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date >= addDays(t0,-6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Rolling 7-day total')}${stat('Spent this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
+  <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date >= fromInMonth(t0, 6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Within this month')}${stat('Spent this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
+  ${calendarPanel()}
   ${coachPanel()}
-  <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses across all dates</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
-    ${state.transactions.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${esc(t.account)}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Add your first income or expense using + Transaction.')}
+  <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses this month</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
+    ${state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)).sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${esc(t.account)}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Nothing recorded this month yet.')}
   </section>
-  <div class="grid analytics-grid"><section class="panel chart-panel"><div class="panel-head"><div><div class="panel-title">14-day cash flow</div><small class="muted">Daily income compared with expenses</small></div><button class="link-btn" data-act="go" data-page="finance">Finance →</button></div>${cashflowChart(14)}</section><section class="panel chart-panel"><div class="panel-title">This month · expense mix</div><small class="muted">Where your money is going</small>${categoryDonut(state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)))}</section></div>
+  <div class="grid analytics-grid"><section class="panel chart-panel"><div class="panel-head"><div><div class="panel-title">Cash flow this month</div><small class="muted">Daily income compared with expenses</small></div><button class="link-btn" data-act="go" data-page="finance">Finance →</button></div>${cashflowChart(Math.min(14, Number(t0.slice(8))))}</section><section class="panel chart-panel"><div class="panel-title">This month · expense mix</div><small class="muted">Where your money is going</small>${categoryDonut(state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)))}</section></div>
   <div class="grid dash-grid"><div>
     <section class="panel"><div class="panel-head"><div class="panel-title">Today’s priorities</div><button class="link-btn" data-act="go" data-page="todo">Open Todo →</button></div>
       ${dueNow.length ? dueNow.slice(0, 6).map(taskRow).join('') + (dueNow.length > 6 ? `<p class="more">+ ${dueNow.length - 6} more in Todo</p>` : '') : empty('✓', 'Nothing due', 'Add a task above, or enjoy the clear list.')}</section>
 </div>
   <div>
     <section class="panel center"><div class="panel-title left">Today’s progress</div><div class="ring" style="--p:${pr.pct}"><div><strong>${pr.pct}%</strong><small>${pr.done}/${pr.total || 0} done</small></div></div></section>
-    <section class="panel"><div class="panel-title">Today vs yesterday</div>
+    <section class="panel" ${t0 === monthStart(t0) ? 'hidden' : ''}><div class="panel-title">Today vs yesterday</div>
       ${[['Today', sT], ['Yesterday', sY]].map(([l, v]) => `<div class="cmp"><span>${l}</span><div class="bar"><i style="width:${v / max * 100}%"></i></div><b>${money(v)}</b></div>`).join('')}
       ${lim > 0 ? `<div class="limit"><div class="bar ${sT > lim ? 'over' : ''}"><i style="width:${Math.min(100, sT / lim * 100)}%"></i></div><small>${money(sT)} of ${money(lim)} daily limit</small></div>` : '<small class="muted">Set a daily limit in Finance to track it here.</small>'}</section>
     <section class="panel"><div class="panel-title">AI insights</div>${insights().map(i => `<article class="insight ${i.tone}"><strong>${esc(i.title)}</strong><p>${esc(i.body)}</p></article>`).join('')}</section></div></div>`;
@@ -764,6 +794,10 @@ document.addEventListener('click', e => {
   else if (a === 'copy-budgets') { const month = el.dataset.month, prev = state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}; state.settings.monthlyBudgets ||= {}; state.settings.monthlyBudgets[month] ||= {}; let n = 0; Object.entries(prev).forEach(([c, v]) => { if (!state.settings.monthlyBudgets[month][c]) { state.settings.monthlyBudgets[month][c] = v; n++; } }); save(); render(); toast(n ? `Copied ${n} budget${n === 1 ? '' : 's'} from ${prevMonthKey(month)}` : 'Nothing new to copy'); }
   else if (a === 'close-modal') closeModal();
   else if (a === 'set-balances') balancesModal();
+  else if (a === 'cal-view') { ui.calView = el.dataset.view; render(); }
+  else if (a === 'cal-step') { ui.calDay = shiftCalendar(Number(el.dataset.step)); render(); }
+  else if (a === 'cal-today') { ui.calDay = today(); render(); }
+  else if (a === 'cal-open') { ui.calDay = el.dataset.day; ui.calView = 'day'; render(); }
   else if (a === 'edit-account') renameAccountModal(el.dataset.name);
   else if (a === 'del-account') deleteAccountModal(el.dataset.name);
   else if (a === 'calc-key') { const form = el.closest('form'), field = lastCalc?.form === form && lastCalc.isConnected ? lastCalc : form.elements.amount; field.focus(); field.setRangeText(el.dataset.key, field.selectionStart, field.selectionEnd, 'end'); refreshCalc(form); }

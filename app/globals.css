@@ -325,3 +325,12 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .account-form{display:flex;gap:8px;flex-wrap:wrap}.account-form .field{flex:1;min-width:140px}
 .account-panel{margin:0 0 16px}.account-panel .stats-grid{margin:12px 0 0}
 .tx-items-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-weight:700;font-size:13px}
+
+.cal-nav{display:flex;align-items:center;gap:10px;margin:8px 0 12px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal-head{text-align:center;font-size:12px;color:var(--muted);font-weight:700}
+.cal-cell{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:64px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);color:var(--text);overflow:hidden}
+.cal-cell.is-today{border-color:var(--accent);background:var(--accent-soft)}
+.cal-cell small{font-size:11px;font-weight:700;white-space:nowrap}
+.cal-cell small.income{color:#1ca77a}.cal-cell small.expense{color:#df626b}
+@media(max-width:520px){.cal-cell{padding:3px;min-height:52px}.cal-cell small{font-size:9px}}

@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270102';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270103';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -565,6 +565,14 @@ function categoryRow(type, c) {
   return `<div class="cat-row"><span class="cat-icon" aria-hidden="true">${esc(c.icon)}</span><div class="task-info"><div class="task-name">${esc(c.name)}</div><div class="task-meta"><span>${catNoun(type, use.records)}</span>${use.budgets ? `<span>${use.budgets} monthly budget${use.budgets === 1 ? '' : 's'}</span>` : ''}${locked ? '<span>Default, can’t be deleted</span>' : ''}</div></div>
     <button class="icon-btn" type="button" data-act="edit-category" data-name="${esc(c.name)}" title="Edit" aria-label="Edit ${esc(c.name)}">✎</button><button class="icon-btn danger" type="button" data-act="del-category" data-name="${esc(c.name)}" title="Delete" aria-label="Delete ${esc(c.name)}" ${locked ? 'disabled' : ''}>🗑</button></div>`;
 }
+function balancesPage() {
+  const total = ACCOUNTS.reduce((n, a) => n + accountBalance(a), 0);
+  return head('Balances', `Total across accounts · ${money(total)}`, '') + accountsPanel()
+  + `<div class="grid balance-grid">${ACCOUNTS.map(a => {
+    const list = state.transactions.filter(t => t.account === a).sort((x, y) => String(y.date).localeCompare(String(x.date)) || String(y.createdAt || '').localeCompare(String(x.createdAt || '')));
+    return `<section class="panel"><div class="panel-head"><div class="panel-title">${a}</div><small class="muted">${list.length} transaction${list.length === 1 ? '' : 's'}</small></div>${list.slice(0, 5).map(txRow).join('') || empty('₹', 'Nothing yet', `Choose ${a} when you add a transaction.`)}</section>`;
+  }).join('')}</div>`;
+}
 function categoriesPage() {
   const type = ui.catTab;
   return head('Categories', 'Add, rename or delete the categories used by your tasks and transactions.', '')
@@ -592,11 +600,11 @@ function changeCategories(run, message) {
 
 /* ---------- render ---------- */
 function render() {
-  const pages = { dashboard, todo: todoPage, finance: financePage, categories: categoriesPage };
+  const pages = { dashboard, todo: todoPage, finance: financePage, categories: categoriesPage, balances: balancesPage };
   if (!pages[ui.page]) ui.page = 'dashboard';
   $('#page-content').innerHTML = pages[ui.page]();
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === ui.page));
-  $('#crumb').textContent = { dashboard: 'Dashboard', todo: 'Todo', finance: 'Finance', categories: 'Categories' }[ui.page];
+  $('#crumb').textContent = { dashboard: 'Dashboard', todo: 'Todo', finance: 'Finance', categories: 'Categories', balances: 'Balances' }[ui.page];
   $('#task-nav-count').textContent = todayDueCount(state.tasks, today());
   document.documentElement.dataset.theme = state.settings.theme;
   $('#theme-toggle').textContent = state.settings.theme === 'dark' ? '☀' : '☾';

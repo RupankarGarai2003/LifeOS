@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, sendPasswordResetEmail, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270105';
+import { dkey, toDate, addDays, todayKey, nextDue, ensureRecurring, localClassify, REPEATS, canonicalTransactionType, isValidDateKey, selectDueTasks, todayDueCount, groupExpensesByItem, FALLBACK_BASE, CATEGORY_NAME_MAX, defaultCategories, cleanCategories, resolveCategory, pickCategory, mentionedCategory, categoryUsage, addCategory, editCategory, deleteCategory, evalAmount, splitItems, splitEqually } from '/lifeos-logic.js?v=20270106';
 
 const firebaseConfig = window.__LIFEOS_FIREBASE_CONFIG__;
 if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) {
@@ -147,11 +147,15 @@ function byCategory(list) {
 const monthStart = k => k.slice(0, 7) + '-01';
 const fromInMonth = (k, daysBack) => { const from = addDays(k, -daysBack); return from < monthStart(k) ? monthStart(k) : from; };
 const spentYesterday = () => today() === monthStart(today()) ? 0 : spentOn(yesterday());
-function cashflowChart(days = 14, end = today()) {
+function rangeChart(end) {
+  const arrow = (step, label, icon, off) => `<button type="button" class="secondary-btn compact" data-act="chart-step" data-day="${addDays(end, step)}" aria-label="${label}" ${off ? 'disabled' : ''}>${icon}</button>`;
+  return `<div class="panel-title">Income vs expenses · 30 days</div><div class="cal-nav">${arrow(-30, 'Previous 30 days', '‹')}<strong>${esc(fmtDay(addDays(end, -29)))} – ${esc(fmtDay(end))}</strong>${arrow(30, 'Next 30 days', '›', end >= today())}<input type="date" class="field chart-end" aria-label="Last day of the chart" value="${esc(end)}"></div>${cashflowChart(30, end)}`;
+}
+function cashflowChart(days = 30, end = today()) {
   const keys = Array.from({ length: days }, (_, i) => addDays(end, i - days + 1));
-  const rows = keys.map(k => ({ key: k, label: toDate(k).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), income: sum(txOn(k), 'income'), expense: sum(txOn(k), 'expense') }));
+  const rows = keys.map(k => ({ key: k, label: String(Number(k.slice(8))), income: sum(txOn(k), 'income'), expense: sum(txOn(k), 'expense') }));
   const max = Math.max(1, ...rows.flatMap(r => [r.income, r.expense]));
-  return `<div class="chart-legend"><span><i class="legend-dot income"></i>Income</span><span><i class="legend-dot expense"></i>Expense</span></div><div class="cashflow-chart" role="img" aria-label="Income and expenses, ${days} day${days === 1 ? '' : 's'}">${rows.map(r => `<div class="chart-day" title="${esc(fmtDay(r.key))} · Income ${esc(money(r.income))} · Expense ${esc(money(r.expense))}"><div class="chart-pair"><i class="chart-bar income" style="height:${Math.max(r.income ? 3 : 0, r.income / max * 100)}%"></i><i class="chart-bar expense" style="height:${Math.max(r.expense ? 3 : 0, r.expense / max * 100)}%"></i></div><small>${esc(r.label)}</small></div>`).join('')}</div>`;
+  return `<div class="chart-legend"><span><i class="legend-dot income"></i>Income</span><span><i class="legend-dot expense"></i>Expense</span></div><div class="cashflow-chart" style="grid-template-columns:repeat(${days},minmax(0,1fr));gap:2px" role="img" aria-label="Income and expenses, ${days} day${days === 1 ? '' : 's'}">${rows.map(r => `<div class="chart-day" title="${esc(fmtDay(r.key))} · Income ${esc(money(r.income))} · Expense ${esc(money(r.expense))}"><div class="chart-pair"><i class="chart-bar income" style="height:${Math.max(r.income ? 3 : 0, r.income / max * 100)}%"></i><i class="chart-bar expense" style="height:${Math.max(r.expense ? 3 : 0, r.expense / max * 100)}%"></i></div><small>${esc(r.label)}</small></div>`).join('')}</div>`;
 }
 const DONUT_PALETTE = ['#6658e8','#1ca77a','#e59b43','#df626b','#3995c8','#9b6bd3','#6b879e','#c47c55'];
 function donutFromEntries(rows, { label = 'Total spent', aria = 'Distribution', maxLegend = 7, detail = false } = {}) {
@@ -435,7 +439,7 @@ function dashboard() {
   const t0 = today(), inc = incomplete(), over = inc.filter(t => t.due && t.due < t0), dueNow = selectDueTasks(state.tasks, t0, t0).sort(taskSort);
   const pr = progress(), sT = spentOn(t0), sY = spentYesterday(), lim = state.settings.dailyLimit, max = Math.max(sT, sY, 1);
   const delta = sY ? Math.round((sT / sY - 1) * 100) : null;
-  return head(greeting() + '.', 'Your day at a glance — tasks, cash flow and useful trends.', `<button class="secondary-btn" data-act="go" data-page="finance">＋ Spending</button><button class="primary-btn" data-act="go" data-page="todo">＋ Task</button>`)
+  return head(greeting() + '.', 'Your day at a glance.', `<button class="secondary-btn" data-act="go" data-page="finance">＋ Spending</button><button class="primary-btn" data-act="go" data-page="todo">＋ Task</button>`)
   + `<div class="grid stats-grid">
     ${stat('Due now', dueNow.length, over.length ? `${over.length} overdue` : 'Nothing overdue', over.length ? 'warn' : '')}
     ${stat('Done today', pr.done, `${doneOn(yesterday()).length} done yesterday`, 'good')}
@@ -443,21 +447,9 @@ function dashboard() {
     ${stat('Income today', money(sum(txOn(t0), 'income')), `Net ${money(sum(txOn(t0), 'income') - sT)}`)}</div>
   <div class="grid stats-grid three">${stat('Income this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'income' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date', 'good')}${stat('Spent · last 7 days', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date >= fromInMonth(t0, 6) && t.date <= t0).reduce((n,t)=>n+t.amount,0)), 'Within this month')}${stat('Spent this month', money(state.transactions.filter(t => canonicalTransactionType(t.type) === 'expense' && t.date.slice(0,7) === t0.slice(0,7)).reduce((n,t)=>n+t.amount,0)), 'Month to date')}</div>
   ${calendarPanel()}
-  ${coachPanel()}
-  <section class="panel recent-transactions"><div class="panel-head"><div><div class="panel-title">Recent transactions</div><small class="muted">Latest income and expenses this month</small></div><button class="link-btn" data-act="go" data-page="finance">View all transactions →</button></div>
-    ${state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)).sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0,6).map(t => `<div class="tx-row"><div class="tx-dot ${t.type}">${t.type === 'income' ? '↓' : '↑'}</div><div class="task-info"><div class="task-name">${esc(t.note || t.category)}</div><div class="task-meta"><span class="cat">${esc(catLabel(t.type, t.category))}</span>${t.account ? `<span>${esc(t.account)}</span>` : ''}<span>${esc(fmtDay(t.date))}</span></div></div><div class="tx-amt ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amount)}</div><button class="icon-btn mini" type="button" data-act="edit-tx" data-id="${esc(t.id)}" title="Edit" aria-label="Edit">✎</button></div>`).join('') || empty('₹','No transactions yet','Nothing recorded this month yet.')}
-  </section>
-  <div class="grid analytics-grid"><section class="panel chart-panel"><div class="panel-head"><div><div class="panel-title">Cash flow this month</div><small class="muted">Daily income compared with expenses</small></div><button class="link-btn" data-act="go" data-page="finance">Finance →</button></div>${cashflowChart(Math.min(14, Number(t0.slice(8))))}</section><section class="panel chart-panel"><div class="panel-title">This month · expense mix</div><small class="muted">Where your money is going</small>${categoryDonut(state.transactions.filter(t => t.date.slice(0, 7) === t0.slice(0, 7)))}</section></div>
-  <div class="grid dash-grid"><div>
-    <section class="panel"><div class="panel-head"><div class="panel-title">Today’s priorities</div><button class="link-btn" data-act="go" data-page="todo">Open Todo →</button></div>
-      ${dueNow.length ? dueNow.slice(0, 6).map(taskRow).join('') + (dueNow.length > 6 ? `<p class="more">+ ${dueNow.length - 6} more in Todo</p>` : '') : empty('✓', 'Nothing due', 'Add a task above, or enjoy the clear list.')}</section>
-</div>
-  <div>
-    <section class="panel center"><div class="panel-title left">Today’s progress</div><div class="ring" style="--p:${pr.pct}"><div><strong>${pr.pct}%</strong><small>${pr.done}/${pr.total || 0} done</small></div></div></section>
     <section class="panel" ${t0 === monthStart(t0) ? 'hidden' : ''}><div class="panel-title">Today vs yesterday</div>
       ${[['Today', sT], ['Yesterday', sY]].map(([l, v]) => `<div class="cmp"><span>${l}</span><div class="bar"><i style="width:${v / max * 100}%"></i></div><b>${money(v)}</b></div>`).join('')}
-      ${lim > 0 ? `<div class="limit"><div class="bar ${sT > lim ? 'over' : ''}"><i style="width:${Math.min(100, sT / lim * 100)}%"></i></div><small>${money(sT)} of ${money(lim)} daily limit</small></div>` : '<small class="muted">Set a daily limit in Finance to track it here.</small>'}</section>
-    <section class="panel"><div class="panel-title">AI insights</div>${insights().map(i => `<article class="insight ${i.tone}"><strong>${esc(i.title)}</strong><p>${esc(i.body)}</p></article>`).join('')}</section></div></div>`;
+      ${lim > 0 ? `<div class="limit"><div class="bar ${sT > lim ? 'over' : ''}"><i style="width:${Math.min(100, sT / lim * 100)}%"></i></div><small>${money(sT)} of ${money(lim)} daily limit</small></div>` : '<small class="muted">Set a daily limit in Finance to track it here.</small>'}</section>`;
 }
 
 /* ---------- Todo ---------- */
@@ -547,7 +539,7 @@ function financePage() {
   + `<section class="panel list-panel finance-transactions"><div class="panel-head"><div><div class="panel-title">${esc(fmtDay(k))} transactions</div><small class="muted">${allTransactions.length} entries for this date</small></div><button class="primary-btn compact" type="button" data-act="add-tx">＋ Transaction</button></div>${list.map(txRow).join('') || empty('₹', 'No transactions for this date', 'Choose another date or add a transaction.')}${listPagination('fin', ui.finPage, allTransactions.length)}</section>`
   + `<div class="grid stats-grid three">${stat(`Spent · ${fmtDay(k)}`, money(spent), cmp, lim && k === today() && spent > lim ? 'bad' : '')}${stat('Income', money(inc), `${allTransactions.filter(t => t.type === 'income').length} entries`, 'good')}${stat('Net', money(inc - spent), `${allTransactions.length} transaction${allTransactions.length === 1 ? '' : 's'}`)}</div>`
   + monthlyBudgetPanel(k.slice(0, 7), state.transactions.filter(t => t.date.slice(0, 7) === k.slice(0, 7)))
-  + (() => { const month = k.slice(0, 7), m = monthlyMetrics(month); return `<section class="panel chart-panel finance-analytics"><div class="panel-head"><div><div class="panel-title">${esc(month)} · monthly analytics</div><small class="muted">Based on all transactions recorded in this month</small></div><span class="analytics-pill">${m.tx.length} transactions</span></div><div class="grid stats-grid three mini-stats">${stat('Month income', money(m.income), 'All income entries', 'good')}${stat('Month expenses', money(m.expense), 'All expense entries')}${stat('Net savings', money(m.net), m.savingsRate === null ? 'Add income to calculate savings rate' : `Savings rate ${m.savingsRate}%`, m.net >= 0 ? 'good' : 'bad')}</div><div class="grid analytics-grid"><div><div class="panel-title">Income vs expenses · last 14 days</div>${cashflowChart(14, k)}</div><div><div class="panel-title">Monthly expense mix</div>${categoryDonut(m.tx)}</div></div></section>`; })()
+  + (() => { const month = k.slice(0, 7), m = monthlyMetrics(month); return `<section class="panel chart-panel finance-analytics"><div class="panel-head"><div><div class="panel-title">${esc(month)} · monthly analytics</div><small class="muted">Based on all transactions recorded in this month</small></div><span class="analytics-pill">${m.tx.length} transactions</span></div><div class="grid stats-grid three mini-stats">${stat('Month income', money(m.income), 'All income entries', 'good')}${stat('Month expenses', money(m.expense), 'All expense entries')}${stat('Net savings', money(m.net), m.savingsRate === null ? 'Add income to calculate savings rate' : `Savings rate ${m.savingsRate}%`, m.net >= 0 ? 'good' : 'bad')}</div><div class="grid analytics-grid"><div>${rangeChart(ui.chartEnd || k)}</div><div><div class="panel-title">Monthly expense mix</div>${categoryDonut(m.tx)}</div></div></section>`; })()
   + (() => { const expenses = state.transactions.filter(t => t.date.slice(0, 7) === k.slice(0, 7) && canonicalTransactionType(t.type) === 'expense'); return `<section class="panel chart-panel item-panel"><div class="panel-head"><div><div class="panel-title">${esc(k.slice(0, 7))} · spending by item</div><small class="muted">Same items grouped together — how many times and how much (tap an item for every date)</small></div><span class="analytics-pill">${expenses.length} expenses</span></div>${itemBreakdown(expenses, '', 'month', 8)}</section>`; })()
   + `${lim > 0 && k === today() ? `<section class="panel"><div class="limit"><div class="bar ${spent > lim ? 'over' : ''}"><i style="width:${Math.min(100, spent / lim * 100)}%"></i></div><small>${money(spent)} of ${money(lim)} daily limit${spent > lim ? ' — exceeded' : ` — ${money(lim - spent)} left`}</small></div></section>` : ''}
   <section class="panel export-panel"><div class="panel-head"><div><div class="panel-title">Monthly data export</div><small class="muted">Export income and expense transactions only as an Excel-friendly CSV.</small></div></div><div class="export-controls"><label>Month <input class="field" type="month" id="export-month" value="${esc(k.slice(0, 7))}"></label><button class="secondary-btn" type="button" data-act="export-month">⬇ Export month data</button></div></section>
@@ -794,6 +786,7 @@ document.addEventListener('click', e => {
   else if (a === 'copy-budgets') { const month = el.dataset.month, prev = state.settings.monthlyBudgets?.[prevMonthKey(month)] || {}; state.settings.monthlyBudgets ||= {}; state.settings.monthlyBudgets[month] ||= {}; let n = 0; Object.entries(prev).forEach(([c, v]) => { if (!state.settings.monthlyBudgets[month][c]) { state.settings.monthlyBudgets[month][c] = v; n++; } }); save(); render(); toast(n ? `Copied ${n} budget${n === 1 ? '' : 's'} from ${prevMonthKey(month)}` : 'Nothing new to copy'); }
   else if (a === 'close-modal') closeModal();
   else if (a === 'set-balances') balancesModal();
+  else if (a === 'chart-step') { ui.chartEnd = el.dataset.day > today() ? today() : el.dataset.day; render(); }
   else if (a === 'cal-view') { ui.calView = el.dataset.view; render(); }
   else if (a === 'cal-step') { ui.calDay = shiftCalendar(Number(el.dataset.step)); render(); }
   else if (a === 'cal-today') { ui.calDay = today(); render(); }
@@ -818,6 +811,7 @@ document.addEventListener('change', e => {
   if (typeSelect) { const category = $('#tx-category'); if (category) category.innerHTML = '<option value="">✨ Auto (AI)</option>' + catOpts(typeSelect.value === 'income' ? 'income' : 'expense'); renderItems(typeSelect.form); return; }
   const itemCat = e.target.closest('#tx-form [name="itemCategory"]');
   if (itemCat) { itemCat.dataset.picked = '1'; return; }
+  if (e.target.matches('.chart-end')) { if (isValidDateKey(e.target.value)) { ui.chartEnd = e.target.value; render(); } return; }
   const el = e.target.closest('.date-pager'); if (!el || !/^\d{4}-\d\d-\d\d$/.test(el.value)) return;
   ui[el.dataset.scope === 'todo' ? 'todoDay' : 'finDay'] = el.value; ui[el.dataset.scope === 'todo' ? 'todoPage' : 'finPage'] = 1; ui.selectedTaskIds.clear(); render();
 });

@@ -334,3 +334,5 @@ h1{font:800 29px/1.15 Inter,sans-serif;letter-spacing:-.8px;margin:4px 0 4px}.pa
 .cal-cell small{font-size:11px;font-weight:700;white-space:nowrap}
 .cal-cell small.income{color:#1ca77a}.cal-cell small.expense{color:#df626b}
 @media(max-width:520px){.cal-cell{padding:3px;min-height:52px}.cal-cell small{font-size:9px}}
+.cal-nav{flex-wrap:wrap}
+.cashflow-chart .chart-day{min-width:0}.cashflow-chart .chart-day small{font-size:9px}
